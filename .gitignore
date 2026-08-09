@@ -1,0 +1,42 @@
+# Python
+backend/venv/
+__pycache__/
+*.py[cod]
+
+# Environment
+.env
+.env.*
+
+# ML
+*.pth
+*.pt
+*.onnx
+
+# Dataset
+backend/dataset/
+
+# Node / Vite
+node_modules/
+dist/
+dist-ssr/
+*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# IDE
+.vscode/
+!.vscode/extensions.json
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Visual Studio
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
