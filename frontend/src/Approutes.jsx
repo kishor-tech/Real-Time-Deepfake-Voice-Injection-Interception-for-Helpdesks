@@ -1,16 +1,14 @@
-import React from "react";
-import { Routes, Route, Navigate } from "react-router-dom";
+import React from 'react';
+import { Routes, Route, Navigate } from 'react-router-dom';
 
-import CallLogs from "./pages/calllogs/call.jsx";
-import ManualTestingPage from "./pages/manualuploadandtest/ManualTestingPage.jsx";
+import CallLogs from './pages/calllogs/call.jsx';
+import ManualTestingPage from './pages/manualuploadandtest/ManualTestingPage.jsx';
+import SettingsPage from './pages/settings/SettingsPage.jsx';
 
-function AppRoutes() {
+const AppRoutes = () => {
   return (
     <Routes>
-      <Route
-        path="/"
-        element={<Navigate to="/manual-test" replace />}
-      />
+      <Route path="/" element={<Navigate to="/manual-test" replace />} />
 
       <Route
         path="/manual-test"
@@ -23,11 +21,11 @@ function AppRoutes() {
       />
 
       <Route
-        path="*"
-        element={<Navigate to="/manual-test" replace />}
+        path="/settings"
+        element={<SettingsPage />}
       />
     </Routes>
   );
-}
+};
 
 export default AppRoutes;
