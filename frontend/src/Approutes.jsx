@@ -4,6 +4,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import CallLogs from "./pages/calllogs/call.jsx";
 import ManualTestingPage from "./pages/manualuploadandtest/ManualTestingPage.jsx";
 import AgentDashboard from "./pages/Agentdashboard/Agentdashboard.jsx";
+import SettingsPage from "./pages/settings/SettingsPage.jsx";
 
 const AppRoutes = () => {
   return (

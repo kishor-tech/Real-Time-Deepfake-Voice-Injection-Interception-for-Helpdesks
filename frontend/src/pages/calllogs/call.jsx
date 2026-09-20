@@ -11,7 +11,7 @@ import {
   X,
   FileText
 } from 'lucide-react';
-import './call.css';
+
 
 const MOCK_CALL_LOGS = [
   {
