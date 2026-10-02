@@ -9,16 +9,21 @@ app = FastAPI(
     description="Real-time Deepfake Voice Detection & Incident Analytics Server"
 )
 
-# CORS Middleware Setup for React Frontend
+# CORS setup for frontend development servers
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:5173"], # Vite & CRA defaults
+    allow_origins=[
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:5173",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Register All API Routers
+
 app.include_router(call_logs.router)
 app.include_router(audio_upload.router)
 app.include_router(settings.router)

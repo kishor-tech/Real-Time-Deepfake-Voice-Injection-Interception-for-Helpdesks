@@ -3,14 +3,17 @@ from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
-# Data model for system settings
 class SystemSettings(BaseModel):
-    sensitivity_threshold: float = 70.0  # Risk score threshold %
+    sensitivity_threshold: float = 80.0
     auto_block_deepfakes: bool = True
-    alert_notifications: bool = True
-    webhook_url: str = ""
+    desktop_notifications: bool = True
+    security_alerts: bool = True
+    sip_server: str = "sip.voiceguard.local"
+    sip_port: str = "5060"
+    api_key: str = "VGAI-••••••••••••"
+    webhook_url: str = "https://example.com/webhook"
 
-# In-memory settings state (replace with DB connection if needed)
+
 current_settings = SystemSettings()
 
 @router.get("", response_model=SystemSettings)
