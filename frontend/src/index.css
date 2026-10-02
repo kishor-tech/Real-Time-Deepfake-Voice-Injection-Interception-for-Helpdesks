@@ -1,0 +1,45 @@
+:root {
+  /* Surfaces & Backgrounds */
+  --bg-main: #090d16;
+  --bg-card: #111827;
+  --bg-card-hover: #172136;
+  --bg-surface-glass: rgba(17, 24, 39, 0.75);
+  --border-subtle: #1f293d;
+  --border-focus: #38bdf8;
+
+  /* Typography */
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  /* Status & Severity Accents */
+  --accent-threat: #ef4444;
+  --accent-threat-bg: rgba(239, 68, 68, 0.12);
+  --accent-threat-border: rgba(239, 68, 68, 0.35);
+
+  --accent-safe: #10b981;
+  --accent-safe-bg: rgba(16, 185, 129, 0.12);
+  --accent-safe-border: rgba(16, 185, 129, 0.35);
+
+  --accent-warning: #f59e0b;
+  --accent-warning-bg: rgba(245, 158, 11, 0.12);
+  --accent-warning-border: rgba(245, 158, 11, 0.35);
+
+  /* Primary Accent & Glow */
+  --primary-accent: #38bdf8;
+  --primary-gradient: linear-gradient(135deg, #4f46e5 0%, #06b6d4 100%);
+  --shadow-card: 0 4px 20px -2px rgba(0, 0, 0, 0.5);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
