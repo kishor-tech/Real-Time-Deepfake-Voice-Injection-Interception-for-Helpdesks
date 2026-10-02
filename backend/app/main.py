@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api import call_logs
+from app.api import call_logs, audio_upload, settings
 from app.websocket import stream
 
 app = FastAPI(
@@ -18,8 +18,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include Routers
+# Register All API Routers
 app.include_router(call_logs.router)
+app.include_router(audio_upload.router)
+app.include_router(settings.router)
 app.include_router(stream.router)
 
 @app.get("/")

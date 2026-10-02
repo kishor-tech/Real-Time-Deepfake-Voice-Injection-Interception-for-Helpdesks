@@ -13,7 +13,7 @@ __pycache__/
 *.onnx
 
 # Dataset
-backend/dataset/
+
 
 # Node / Vite
 node_modules/
