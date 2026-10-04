@@ -130,18 +130,18 @@ export default function AgentDashboard() {
               className="btn-action btn-terminate"
               onClick={() => setCallStatus('terminated')}
             >
-              🚫 Terminate Call Immediately
+               Terminate Call Immediately
             </button>
 
             <button className="btn-action btn-escalate">
-              📢 Escalate to Security
+               Escalate to Security
             </button>
 
             <button 
               className="btn-action btn-override"
               onClick={() => setCallStatus('safe')}
             >
-              ✅ Override: Mark as Safe
+               Override: Mark as Safe
             </button>
           </div>
         </div>
