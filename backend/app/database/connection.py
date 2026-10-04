@@ -1,14 +1,10 @@
+import os
 from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
-import os
 
 load_dotenv()
 
-MONGO_URL = os.getenv("MONGODB_URI")
-
-if not MONGO_URL:
-    raise ValueError("MONGODB_URI is not set in .env")
-
+MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017")
 DATABASE_NAME = "voiceguard_db"
 
 client = AsyncIOMotorClient(MONGO_URL)

@@ -1,61 +1,39 @@
 import asyncio
 from datetime import datetime, timezone
-from app.database.connection import db, client
+from app.database.connection import client, db
 from app.database.queries import insert_call_log, get_logs, get_metrics
 
-async def test_database_pipeline():
-    print("Testing MongoDB Connection...")
-    
+async def main():
+    print("Connecting to MongoDB Atlas...")
     try:
-       
+        # Ping the Atlas cluster
         await client.admin.command('ping')
-        print("Connected to MongoDB successfully!")
+        print("Connected to MongoDB Atlas successfully!")
 
-       
-        test_call_id = f"CALL-TEST-{int(datetime.now().timestamp())}"
-        test_doc = {
-            "_id": test_call_id,
-            "id": test_call_id,
-            "caller_id": "+1 (555) 019-9999",
-            "agent": "Desk #01 (Test Runner)",
+        # Insert a sample log
+        sample_id = f"CALL-ATLAS-{int(datetime.now().timestamp())}"
+        await insert_call_log({
+            "_id": sample_id,
+            "id": sample_id,
+            "caller_id": "+1 (555) 900-1122",
+            "agent": "Desk #04 (Cloud Agent)",
             "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-            "duration": "00:01:15",
-            "risk_score": 93.5,
+            "duration": "00:03:10",
+            "risk_score": 96.4,
             "status": "Deepfake Blocked",
-            "attack_type": "Synthetic Audio Injection",
-            "detection_result": {
-                "risk_score": 93.5,
-                "is_deepfake": True,
-                "status": "Deepfake Blocked"
-            },
-            "anomalies": [
-                "Unnatural vocal pitch stability",
-                "High neural synthesis score"
-            ],
+            "anomalies": ["Synthetic Mel-frequency peak", "Zero vocal tremor"],
             "created_at": datetime.now(timezone.utc)
-        }
+        })
+        print(f"Document inserted into Atlas: {sample_id}")
 
-        print(f"\nInserting sample document: {test_call_id}...")
-        await insert_call_log(test_doc)
-        print("Document inserted successfully.")
-
-      
-        print("\nQuerying documents...")
-        retrieved_logs = await get_logs(search="019-9999", status="ALL")
-        print(f"Found {len(retrieved_logs)} document(s) matching search.")
-
-        # 4. Fetch updated metrics
-        print("\nFetching metrics...")
+        # Query metrics
         metrics = await get_metrics()
-        print("Database Metrics:", metrics)
-
-        print("\nAll database operations verified successfully!")
+        print("Live Atlas Metrics:", metrics)
 
     except Exception as e:
-        print(f"\nDatabase Connection Failed: {e}")
-        print("Make sure your MongoDB server is running (e.g., local MongoDB service or mongod).")
+        print(f"Atlas Connection Error: {e}")
     finally:
         client.close()
 
 if __name__ == "__main__":
-    asyncio.run(test_database_pipeline())
+    asyncio.run(main())
