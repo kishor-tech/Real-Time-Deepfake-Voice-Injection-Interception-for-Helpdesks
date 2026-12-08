@@ -1,71 +1,94 @@
-from typing import List, Optional
+# backend/app/services/call_service.py
 
-# Mock database records
-MOCK_CALL_LOGS = [
-    {
-        "id": "CALL-2026-8901",
-        "caller_id": "+1 (555) 019-2834",
-        "timestamp": "2026-09-04 14:32:10",
-        "duration": "00:02:14",
-        "agent": "Desk #04 (Alex M.)",
-        "risk_score": 94.2,
-        "status": "Deepfake Blocked",
-        "attack_type": "AI Voice Clone (TTS)",
-        "anomalies": ["Unnatural vocal pitch stability", "Digital software routing signature"]
-    },
-    {
-        "id": "CALL-2026-8902",
-        "caller_id": "+1 (555) 234-5678",
-        "timestamp": "2026-09-04 14:15:22",
-        "duration": "00:05:40",
-        "agent": "Desk #02 (Sarah K.)",
-        "risk_score": 3.1,
-        "status": "Verified Human",
-        "attack_type": "None",
-        "anomalies": []
-    },
-    {
-        "id": "CALL-2026-8903",
-        "caller_id": "+1 (555) 987-6543",
-        "timestamp": "2026-09-04 13:50:04",
-        "duration": "00:01:05",
-        "agent": "Desk #01 (John D.)",
-        "risk_score": 68.5,
-        "status": "Suspicious",
-        "attack_type": "Voice Conversion (RVC)",
-        "anomalies": ["Moderate pitch frequency jitter"]
+import re
+from typing import Optional
+
+from app.database.connection import db
+
+call_logs_collection = db["call_logs"]
+
+
+def normalize_call(document: dict) -> dict:
+    """Convert MongoDB documents to the API response format."""
+    document.pop("_id", None)
+
+    # Your Atlas test document uses CALL-TEST-... as its _id.
+    # Preserve the call ID in the response's id field.
+    if not document.get("id"):
+        document["id"] = document.get("id") or ""
+
+    if document.get("risk_score") is None:
+        document["risk_score"] = document.get(
+            "detection_result", {}
+        ).get("risk_score", 0)
+
+    return document
+
+
+async def fetch_call_logs(
+    search: str = "",
+    status: str = "ALL",
+) -> list[dict]:
+    query = {}
+
+    status_map = {
+        "DEEPFAKE": "Deepfake Blocked",
+        "VERIFIED": "Verified Human",
+        "SUSPICIOUS": "Suspicious",
     }
-]
 
-def fetch_call_logs(search: str = "", status: str = "ALL") -> List[dict]:
-    results = []
-    for log in MOCK_CALL_LOGS:
-        matches_search = (
-            search.lower() in log["caller_id"].lower() or 
-            search.lower() in log["id"].lower()
-        )
-        
-        if not matches_search:
-            continue
-            
-        if status == "ALL":
-            results.append(log)
-        elif status == "DEEPFAKE" and log["status"] == "Deepfake Blocked":
-            results.append(log)
-        elif status == "VERIFIED" and log["status"] == "Verified Human":
-            results.append(log)
-        elif status == "SUSPICIOUS" and log["status"] == "Suspicious":
-            results.append(log)
-            
-    return results
+    if status.upper() in status_map:
+        query["status"] = status_map[status.upper()]
+    elif status.upper() != "ALL":
+        query["status"] = status
 
-def fetch_metrics() -> dict:
+    if search.strip():
+        pattern = re.escape(search.strip())
+        query["$or"] = [
+            {"caller_id": {"$regex": pattern, "$options": "i"}},
+            {"id": {"$regex": pattern, "$options": "i"}},
+            {"_id": {"$regex": pattern, "$options": "i"}},
+        ]
+
+    cursor = call_logs_collection.find(query).sort("created_at", -1)
+    documents = await cursor.to_list(length=500)
+
+    return [normalize_call(doc) for doc in documents]
+
+
+async def fetch_metrics() -> dict:
+    pipeline = [
+        {
+            "$group": {
+                "_id": "$status",
+                "count": {"$sum": 1},
+            }
+        }
+    ]
+
+    results = await call_logs_collection.aggregate(
+        pipeline
+    ).to_list(length=None)
+
+    counts = {item["_id"]: item["count"] for item in results}
+
     return {
-        "total_calls": len(MOCK_CALL_LOGS),
-        "deepfakes_blocked": sum(1 for l in MOCK_CALL_LOGS if l["status"] == "Deepfake Blocked"),
-        "verified_human": sum(1 for l in MOCK_CALL_LOGS if l["status"] == "Verified Human"),
-        "suspicious": sum(1 for l in MOCK_CALL_LOGS if l["status"] == "Suspicious")
+        "total_calls": sum(counts.values()),
+        "deepfakes_blocked": counts.get("Deepfake Blocked", 0),
+        "verified_human": counts.get("Verified Human", 0),
+        "suspicious": counts.get("Suspicious", 0),
     }
 
-def fetch_call_by_id(call_id: str) -> Optional[dict]:
-    return next((log for log in MOCK_CALL_LOGS if log["id"] == call_id), None)
+
+async def fetch_call_by_id(call_id: str) -> Optional[dict]:
+    document = await call_logs_collection.find_one({
+        "$or": [
+            {"id": call_id},
+            {"_id": call_id},
+        ]
+    })
+
+    if document is None:
+        return None
+
+    return normalize_call(document)
