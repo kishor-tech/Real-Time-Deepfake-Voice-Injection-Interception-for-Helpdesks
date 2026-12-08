@@ -33,6 +33,13 @@ export default function Navbar({ isOnline = true }) {
       
         <nav className={`vg-nav-links ${menuOpen ? 'open' : ''}`}>
           <NavLink 
+            to="/" 
+            className={({ isActive }) => `vg-nav-item ${isActive ? 'active' : ''}`}
+            onClick={closeMenu}
+          >
+            Home
+          </NavLink>
+          <NavLink 
             to="/agentdashboard" 
             className={({ isActive }) => `vg-nav-item ${isActive ? 'active' : ''}`}
             onClick={closeMenu}
