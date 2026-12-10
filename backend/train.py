@@ -1,67 +1,94 @@
-import os
+from pathlib import Path
+
+import miniaudio
+import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import Dataset, DataLoader
-import torchaudio
 import torchaudio.transforms as T
+from torch.utils.data import DataLoader, Dataset, Subset, random_split
 
-# 1. Dataset Loader for ASVspoof 2019 LA
-class ASVspoof2019Dataset(Dataset):
-    def __init__(self, protocol_file, audio_dir, duration_sec=3, sample_rate=16000):
-        self.audio_dir = audio_dir
+AUDIO_EXTS = {".flac", ".wav", ".mp3", ".m4a", ".ogg"}
+
+
+def decode_audio_fixed(file_path: Path, sample_rate: int = 16000, target_length: int = 48000) -> torch.Tensor:
+    decoded = miniaudio.decode_file(
+        str(file_path),
+        sample_rate=sample_rate,
+        nchannels=1,
+        output_format=miniaudio.SampleFormat.SIGNED16,
+    )
+    samples = np.frombuffer(decoded.samples, dtype=np.int16).astype(np.float32) / 32768.0
+    if samples.size == 0:
+        raise ValueError(f"Empty audio in {file_path}")
+
+    if len(samples) > target_length:
+        start = np.random.randint(0, len(samples) - target_length + 1)
+        samples = samples[start : start + target_length]
+    elif len(samples) < target_length:
+        samples = np.pad(samples, (0, target_length - len(samples)))
+
+    return torch.from_numpy(samples)
+
+
+class CombinedVoiceDataset(Dataset):
+    def __init__(self, items, duration_sec: int = 3, sample_rate: int = 16000, augment: bool = False):
+        # items: list of (Path, label_float) where 0.0 = bonafide/real, 1.0 = spoof/fake
+        self.items = items
         self.sample_rate = sample_rate
         self.target_length = duration_sec * sample_rate
-        self.data_list = []
-
-        if not os.path.exists(protocol_file):
-            raise FileNotFoundError(f"Protocol file not found at: {protocol_file}")
-
-        # Parse protocol file: speaker_id, file_name, system_id, key (bonafide/spoof)
-        with open(protocol_file, 'r') as f:
-            for line in f:
-                parts = line.strip().split()
-                if len(parts) >= 5:
-                    file_name = parts[1]
-                    key = parts[4]  # 'bonafide' or 'spoof'
-                    label = 0 if key == 'bonafide' else 1  # 0 = Real, 1 = Deepfake
-                    self.data_list.append((file_name, label))
+        self.augment = augment
 
     def __len__(self):
-        return len(self.data_list)
+        return len(self.items)
 
     def __getitem__(self, idx):
-        file_name, label = self.data_list[idx]
-        file_path = os.path.join(self.audio_dir, f"{file_name}.flac")
+        file_path, label = self.items[idx]
+        waveform = decode_audio_fixed(file_path, self.sample_rate, self.target_length)
 
-        try:
-            waveform, sr = torchaudio.load(file_path)
-            
-            # Resample if sample rate doesn't match
-            if sr != self.sample_rate:
-                resampler = T.Resample(sr, self.sample_rate)
-                waveform = resampler(waveform)
-                
-            # Convert stereo to mono
-            if waveform.shape[0] > 1:
-                waveform = torch.mean(waveform, dim=0, keepdim=True)
+        if self.augment:
+            gain = float(np.random.uniform(0.7, 1.3))
+            noise = torch.randn_like(waveform) * 0.003
+            waveform = torch.clamp(waveform * gain + noise, -1.0, 1.0)
 
-            # Pad or truncate waveform to fixed length
-            if waveform.shape[1] < self.target_length:
-                padding = self.target_length - waveform.shape[1]
-                waveform = torch.nn.functional.pad(waveform, (0, padding))
-            else:
-                waveform = waveform[:, :self.target_length]
+        return waveform, torch.tensor([label], dtype=torch.float32)
 
-            return waveform.squeeze(0), torch.tensor(label, dtype=torch.float32)
 
-        except Exception as e:
-            return torch.zeros(self.target_length), torch.tensor(label, dtype=torch.float32)
+def collect_items(dataset_root: Path):
+    items = []
 
-# 2. Audio Deepfake Classifier Model
+    # 1. ASVspoof 2019 LA dev split
+    dev_proto = dataset_root / "LA" / "LA" / "ASVspoof2019_LA_cm_protocols" / "ASVspoof2019.LA.cm.dev.trl.txt"
+    dev_flac = dataset_root / "LA" / "LA" / "ASVspoof2019_LA_dev" / "flac"
+    if dev_proto.exists() and dev_flac.exists():
+        for line in dev_proto.read_text(encoding="utf-8").splitlines():
+            parts = line.strip().split()
+            if len(parts) >= 5:
+                utt_id, key = parts[1], parts[4]
+                flac_path = dev_flac / f"{utt_id}.flac"
+                if key in ("bonafide", "spoof") and flac_path.exists():
+                    items.append((flac_path, 1.0 if key == "spoof" else 0.0))
+
+    # 2. Custom dataset/real (0.0) and dataset/fake (1.0)
+    for folder_name, label in [("real", 0.0), ("fake", 1.0)]:
+        folder = dataset_root / folder_name
+        if folder.exists():
+            for p in folder.rglob("*"):
+                if p.is_file() and p.suffix.lower() in AUDIO_EXTS:
+                    items.append((p, label))
+
+    return items
+
+
 class AudioClassifier(nn.Module):
-    def __init__(self):
-        super(AudioClassifier, self).__init__()
-        self.spectrogram = T.MelSpectrogram(sample_rate=16000, n_mels=64)
+    def __init__(self, sample_rate: int = 16000):
+        super().__init__()
+        self.spectrogram = T.MelSpectrogram(
+            sample_rate=sample_rate,
+            n_fft=512,
+            hop_length=160,
+            n_mels=64,
+        )
+        self.to_db = T.AmplitudeToDB(top_db=80.0)
         self.conv = nn.Sequential(
             nn.Conv2d(1, 16, kernel_size=3, stride=1, padding=1),
             nn.BatchNorm2d(16),
@@ -70,56 +97,107 @@ class AudioClassifier(nn.Module):
             nn.Conv2d(16, 32, kernel_size=3, stride=1, padding=1),
             nn.BatchNorm2d(32),
             nn.ReLU(),
-            nn.AdaptiveAvgPool2d((1, 1))
+            nn.MaxPool2d(2, 2),
+            nn.Conv2d(32, 64, kernel_size=3, stride=1, padding=1),
+            nn.BatchNorm2d(64),
+            nn.ReLU(),
+            nn.AdaptiveAvgPool2d((1, 1)),
         )
-        self.fc = nn.Linear(32, 1)
+        self.fc = nn.Sequential(
+            nn.Flatten(),
+            nn.Dropout(0.2),
+            nn.Linear(64, 1),
+        )
 
-    def forward(self, x):
-        mel_spec = self.spectrogram(x).unsqueeze(1)
-        features = self.conv(mel_spec).squeeze(-1).squeeze(-1)
-        output = torch.sigmoid(self.fc(features))
-        return output
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        spec = self.to_db(self.spectrogram(x)).unsqueeze(1)
+        mean = spec.mean(dim=(-1, -2), keepdim=True)
+        std = spec.std(dim=(-1, -2), keepdim=True).clamp_min(1e-5)
+        spec = (spec - mean) / std
+        features = self.conv(spec)
+        return torch.sigmoid(self.fc(features))
 
-# 3. Execution & Training Loop
+
+def evaluate(model: nn.Module, loader: DataLoader, criterion: nn.Module, device: torch.device):
+    model.eval()
+    total_loss = 0.0
+    correct = 0
+    total = 0
+    with torch.no_grad():
+        for waveforms, labels in loader:
+            waveforms, labels = waveforms.to(device), labels.to(device)
+            outputs = model(waveforms)
+            loss = criterion(outputs, labels)
+            total_loss += loss.item() * len(labels)
+            preds = (outputs >= 0.5).float()
+            correct += (preds == labels).sum().item()
+            total += len(labels)
+    return total_loss / max(total, 1), (correct / max(total, 1)) * 100.0
+
+
 def train():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
 
-    # Paths updated to match your exact nested LA\\LA folder structure
-    train_proto = os.path.join("dataset", "LA", "LA", "ASVspoof2019_LA_cm_protocols", "ASVspoof2019.LA.cm.train.trn.txt")
-    train_audio = os.path.join("dataset", "LA", "LA", "ASVspoof2019_LA_train", "flac")
+    dataset_root = Path("dataset")
+    all_items = collect_items(dataset_root)
+    if not all_items:
+        raise FileNotFoundError(
+            "No audio samples found under dataset/LA/LA/ASVspoof2019_LA_dev, dataset/real, or dataset/fake."
+        )
 
-    dataset = ASVspoof2019Dataset(train_proto, train_audio)
-    dataloader = DataLoader(dataset, batch_size=32, shuffle=True, num_workers=2)
+    base_ds = CombinedVoiceDataset(all_items, augment=False)
+    train_size = int(0.8 * len(base_ds))
+    val_size = len(base_ds) - train_size
+    train_split, val_split = random_split(range(len(base_ds)), [train_size, val_size])
 
-    model = AudioClassifier().to(device)
+    aug_ds = CombinedVoiceDataset(all_items, augment=True)
+    train_subset = Subset(aug_ds, train_split.indices)
+    val_subset = Subset(base_ds, val_split.indices)
+
+    train_loader = DataLoader(train_subset, batch_size=32, shuffle=True, num_workers=0)
+    dev_loader = DataLoader(val_subset, batch_size=32, shuffle=False, num_workers=0)
+
+    model = AudioClassifier(sample_rate=16000).to(device)
     criterion = nn.BCELoss()
-    optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-4)
 
-    print(f"Loaded {len(dataset)} training samples. Starting training...")
-    epochs = 3
+    print(f"Total samples: {len(all_items)} | Train: {len(train_subset)} | Val: {len(val_subset)}")
+    epochs = 6
+    best_val_loss = float("inf")
+
+    save_dir = Path("app/ml/saved_models")
+    save_dir.mkdir(parents=True, exist_ok=True)
+    save_path = save_dir / "voice_model.pt"
 
     for epoch in range(epochs):
         model.train()
-        total_loss = 0.0
-        for i, (waveforms, labels) in enumerate(dataloader):
+        running_loss = 0.0
+        for i, (waveforms, labels) in enumerate(train_loader):
             waveforms, labels = waveforms.to(device), labels.to(device)
-            
+
             optimizer.zero_grad()
-            outputs = model(waveforms).squeeze()
+            outputs = model(waveforms)
             loss = criterion(outputs, labels)
             loss.backward()
             optimizer.step()
 
-            total_loss += loss.item()
+            running_loss += loss.item()
             if i % 100 == 0:
-                print(f"Epoch [{epoch+1}/{epochs}], Step [{i}/{len(dataloader)}], Loss: {loss.item():.4f}")
+                print(f"Epoch [{epoch + 1}/{epochs}], Step [{i}/{len(train_loader)}], Loss: {loss.item():.4f}")
 
-    # Save trained weights for inference
-    os.makedirs("app/ml/saved_models", exist_ok=True)
-    save_path = "app/ml/saved_models/voice_model.pt"
-    torch.save(model.state_dict(), save_path)
-    print(f"Model successfully saved to {save_path}")
+        val_loss, val_acc = evaluate(model, dev_loader, criterion, device)
+        print(
+            f"Epoch [{epoch + 1}/{epochs}] Summary -> "
+            f"avg_train_loss: {running_loss / max(len(train_loader), 1):.4f} | "
+            f"val_loss: {val_loss:.4f} | val_acc: {val_acc:.2f}%"
+        )
+
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
+            torch.save(model.state_dict(), save_path)
+            print(f"  -> Saved improved weights to {save_path}")
+
 
 if __name__ == "__main__":
     train()
