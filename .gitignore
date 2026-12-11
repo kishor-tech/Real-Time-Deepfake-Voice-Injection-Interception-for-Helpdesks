@@ -14,7 +14,7 @@ __pycache__/
 
 # Dataset
 
-
+backend/app/ml/saved_models/evaluation_metrics.json
 # Node / Vite
 node_modules/
 dist/
