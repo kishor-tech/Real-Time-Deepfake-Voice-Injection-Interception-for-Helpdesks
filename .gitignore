@@ -12,6 +12,8 @@ __pycache__/
 *.pt
 *.onnx
 
+#Training image
+backend/confusion_matrix.png
 # Dataset
 
 backend/app/ml/saved_models/evaluation_metrics.json
