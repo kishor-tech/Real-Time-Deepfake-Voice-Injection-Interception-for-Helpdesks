@@ -1,150 +1,571 @@
-
-from pathlib import Path
-import subprocess
-import sys
+import argparse
 import json
-import re
+import os
+import random
+from pathlib import Path
 
-import matplotlib.pyplot as plt
+import miniaudio
+import numpy as np
+import torch
+import torch.nn as nn
+import torchaudio.functional as F_audio
+import torchaudio.transforms as T
+from dotenv import load_dotenv
+from pymongo import MongoClient
 from sklearn.metrics import (
-    confusion_matrix,
-    ConfusionMatrixDisplay,
+    accuracy_score,
     classification_report,
-    accuracy_score
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+    roc_curve,
 )
+from sklearn.model_selection import GroupShuffleSplit
+from torch.utils.data import DataLoader, Dataset, Subset, WeightedRandomSampler
 
-PROTOCOL = Path(
-    "dataset/LA/LA/ASVspoof2019_LA_cm_protocols/"
-    "ASVspoof2019.LA.cm.dev.trl.txt"
-)
+BACKEND_DIR = Path(__file__).resolve().parent
+load_dotenv(BACKEND_DIR / ".env")
+load_dotenv()
 
-AUDIO_DIR = Path(
-    "dataset/LA/LA/ASVspoof2019_LA_dev/flac"
-)
+SEED = 42
+SAMPLE_RATE = 16000
+DURATION_SECONDS = 3
+TARGET_LENGTH = SAMPLE_RATE * DURATION_SECONDS
+MAX_CHUNKS_PER_FILE = 40  # Turns long celebrity/VC .wav files into balanced 3s segments
 
-LIMIT = 20
+BATCH_SIZE = 32
+EPOCHS = 15
+LEARNING_RATE = 0.001
+WEIGHT_DECAY = 0.0001
+THRESHOLD = 0.5
 
-# 0 = REAL, 1 = FAKE
-samples = {"bonafide": [], "spoof": []}
+MONGO_DB_NAME = "voiceguard_db"
+MONGO_COLLECTION_NAME = "dataset_samples"
 
-with open(PROTOCOL, encoding="utf-8") as f:
-    for line in f:
-        parts = line.split()
+DATASET_DIR = BACKEND_DIR / "dataset"
+MODEL_DIR = BACKEND_DIR / "app" / "ml" / "saved_models"
+MODEL_PATH = MODEL_DIR / "voice_model.pt"
+METRICS_PATH = MODEL_DIR / "evaluation_metrics.json"
 
-        if len(parts) < 5:
-            continue
+AUDIO_EXTENSIONS = {".wav", ".flac", ".mp3", ".ogg", ".m4a", ".aac", ".webm"}
 
-        audio_id = parts[1]
-        label = parts[-1].lower()
 
-        if label in samples and len(samples[label]) < LIMIT:
-            audio_path = AUDIO_DIR / f"{audio_id}.flac"
+def set_seed(seed: int = SEED):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 
-            if audio_path.exists():
-                samples[label].append(audio_path)
 
-print("Selected samples:")
-print("Genuine:", len(samples["bonafide"]))
-print("Spoof:", len(samples["spoof"]))
-
-y_true = []
-y_pred = []
-
-for actual_label, paths in samples.items():
-    for audio_path in paths:
-        print(f"\nTesting: {audio_path.name}")
-
-        result = subprocess.run(
-            [
-                sys.executable,
-                "train.py",
-                "--mode", "predict",
-                "--audio", str(audio_path),
-            ],
-            capture_output=True,
-            text=True,
-        )
-
-        if result.returncode != 0:
-            print("ERROR:", result.stderr)
-            continue
-
-        # Extract JSON from prediction output
-        match = re.search(
-            r"Prediction JSON:\s*(\{.*?\})",
-            result.stdout,
-            re.DOTALL
-        )
-
-        if not match:
-            print("Could not extract prediction JSON")
-            print(result.stdout)
-            continue
-
-        try:
-            prediction_data = json.loads(match.group(1))
-
-            predicted_label = (
-                1 if prediction_data["prediction"] == "FAKE / SPOOF"
-                else 0
-            )
-
-            actual_numeric = 1 if actual_label == "spoof" else 0
-
-            y_true.append(actual_numeric)
-            y_pred.append(predicted_label)
-
-            print("Actual:", actual_label.upper())
-            print("Predicted:", prediction_data["prediction"])
-            print("Real probability:", f'{prediction_data["real_probability"] * 100:.2f}%')
-            print(
-                "Fake probability:",
-                f'{prediction_data["fake_probability"] * 100:.2f}%'
-            )
-
-        except (json.JSONDecodeError, KeyError) as e:
-            print("Prediction parsing error:", e)
-
-# Evaluation
-if not y_true:
-    raise RuntimeError("No valid predictions were collected.")
-
-cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
-
-print("\n========== EVALUATION RESULTS ==========")
-print("Total evaluated:", len(y_true))
-print(f"Accuracy: {accuracy_score(y_true, y_pred) * 100:.2f}%")
-
-print("\nClassification Report:")
-print(
-    classification_report(
-        y_true,
-        y_pred,
-        labels=[0, 1],
-        target_names=["REAL", "FAKE"],
-        zero_division=0
+def decode_full_audio(file_path: Path) -> np.ndarray:
+    decoded = miniaudio.decode_file(
+        str(file_path),
+        sample_rate=SAMPLE_RATE,
+        nchannels=1,
+        output_format=miniaudio.SampleFormat.SIGNED16,
     )
-)
+    samples = np.frombuffer(decoded.samples, dtype=np.int16).astype(np.float32) / 32768.0
+    if samples.size == 0:
+        raise ValueError(f"Empty audio file: {file_path}")
+    return samples
 
-print("Confusion Matrix:")
-print(cm)
 
-# Plot confusion matrix
-disp = ConfusionMatrixDisplay(
-    confusion_matrix=cm,
-    display_labels=["REAL", "FAKE"]
-)
+def extract_chunk(
+    file_path: Path,
+    start_sample: int | None = None,
+    random_crop: bool = False,
+) -> torch.Tensor:
+    samples = decode_full_audio(file_path)
 
-disp.plot(cmap="Blues", values_format="d")
-plt.title("VoiceGuard AI - Confusion Matrix")
-plt.xlabel("Predicted Label")
-plt.ylabel("Actual Label")
-plt.tight_layout()
+    if len(samples) > TARGET_LENGTH:
+        max_start = len(samples) - TARGET_LENGTH
+        if start_sample is not None:
+            start = min(max(0, start_sample), max_start)
+        elif random_crop:
+            start = np.random.randint(0, max_start + 1)
+        else:
+            start = max_start // 2
+        samples = samples[start : start + TARGET_LENGTH]
+    elif len(samples) < TARGET_LENGTH:
+        samples = np.pad(samples, (0, TARGET_LENGTH - len(samples)), mode="constant")
 
-# Save result
-output_path = Path("confusion_matrix.png")
-plt.savefig(output_path, dpi=300, bbox_inches="tight")
+    return torch.from_numpy(samples.copy()).float()
 
-print(f"\nConfusion matrix saved to: {output_path}")
 
-plt.show()
+def extract_multi_windows(file_path: Path, num_windows: int = 5) -> torch.Tensor:
+    """Extract evenly spaced 3-second windows for reliable inference on short or long files."""
+    samples = decode_full_audio(file_path)
+    if len(samples) <= TARGET_LENGTH:
+        padded = np.pad(samples, (0, TARGET_LENGTH - len(samples)), mode="constant")
+        return torch.from_numpy(padded.copy()).float().unsqueeze(0)
+
+    max_start = len(samples) - TARGET_LENGTH
+    starts = np.linspace(0, max_start, num=num_windows, dtype=int)
+    windows = [
+        torch.from_numpy(samples[s : s + TARGET_LENGTH].copy()).float()
+        for s in starts
+    ]
+    return torch.stack(windows, dim=0)
+
+
+class CombinedVoiceDataset(Dataset):
+    def __init__(self, items, augment: bool = False):
+        # items: list of (Path, label_int, start_sample_or_None)
+        self.items = items
+        self.augment = augment
+
+    def __len__(self):
+        return len(self.items)
+
+    def __getitem__(self, index):
+        audio_path, label, start_sample = self.items[index]
+        waveform = extract_chunk(
+            audio_path,
+            start_sample=start_sample,
+            random_crop=self.augment and start_sample is None,
+        )
+
+        if self.augment:
+            gain = random.uniform(0.7, 1.3)
+            waveform = waveform * gain
+            noise = torch.randn_like(waveform) * 0.003
+            waveform = torch.clamp(waveform + noise, min=-1.0, max=1.0)
+
+        return waveform, torch.tensor(label, dtype=torch.float32)
+
+
+def _normalize_label(raw_label) -> int | None:
+    if raw_label in (0, 0.0, "0", "real", "bonafide", "human", "verified_human"):
+        return 0
+    if raw_label in (1, 1.0, "1", "fake", "spoof", "deepfake", "deepfake_blocked"):
+        return 1
+    return None
+
+
+def _resolve_audio_path(raw_path: str) -> Path | None:
+    candidate = Path(raw_path)
+    for path in (
+        candidate,
+        BACKEND_DIR / candidate,
+        DATASET_DIR / candidate,
+        BACKEND_DIR.parent / candidate,
+    ):
+        if path.exists() and path.is_file():
+            return path.resolve()
+    return None
+
+
+def _expand_file_to_chunks(file_path: Path, label: int) -> list[tuple[Path, int, int | None]]:
+    """Split long audio files into multiple non-overlapping 3s chunks; keep short files as 1 item."""
+    try:
+        info = miniaudio.get_file_info(str(file_path))
+        sr = getattr(info, "sample_rate", SAMPLE_RATE) or SAMPLE_RATE
+        duration = getattr(info, "duration", 0) or 0
+        est_samples = int(duration * sr) if duration < 100000 else int(duration)
+    except Exception:
+        est_samples = TARGET_LENGTH
+
+    if est_samples < TARGET_LENGTH * 2:
+        return [(file_path, label, None)]
+
+    # Decode once to get exact 16kHz sample length and skip near-silent chunks
+    samples = decode_full_audio(file_path)
+    chunks = []
+    for start in range(0, len(samples) - TARGET_LENGTH + 1, TARGET_LENGTH):
+        seg = samples[start : start + TARGET_LENGTH]
+        rms = float(np.sqrt(np.mean(seg ** 2)))
+        if rms > 0.005:  # skip dead silence
+            chunks.append((file_path, label, start))
+        if len(chunks) >= MAX_CHUNKS_PER_FILE:
+            break
+
+    return chunks if chunks else [(file_path, label, None)]
+
+
+def collect_items(dataset_root: Path):
+    unique_files: dict[str, tuple[Path, int]] = {}
+    db_count = 0
+
+    mongo_uri = os.getenv("MONGODB_URI") or os.getenv("MONGO_URL")
+    if mongo_uri:
+        try:
+            client = MongoClient(mongo_uri, serverSelectionTimeoutMS=4000)
+            collection = client[MONGO_DB_NAME][MONGO_COLLECTION_NAME]
+            docs = list(collection.find({}, {"file_path": 1, "path": 1, "audio_path": 1, "target": 1, "label": 1}))
+            for doc in docs:
+                raw_path = doc.get("file_path") or doc.get("path") or doc.get("audio_path")
+                raw_label = doc.get("target") if doc.get("target") is not None else doc.get("label")
+                label = _normalize_label(raw_label)
+                if not raw_path or label is None:
+                    continue
+                resolved = _resolve_audio_path(str(raw_path))
+                if resolved and resolved.suffix.lower() in AUDIO_EXTENSIONS:
+                    unique_files[str(resolved)] = (resolved, label)
+                    db_count += 1
+            print(f"Loaded {db_count} valid records from {MONGO_DB_NAME}.{MONGO_COLLECTION_NAME}")
+        except Exception as exc:
+            print(f"Warning: Could not read from MongoDB ({exc}). Continuing with local dataset folders.")
+
+    for folder_name, label in [("real", 0), ("fake", 1)]:
+        folder = dataset_root / folder_name
+        if folder.exists():
+            for path in folder.rglob("*"):
+                if path.is_file() and path.suffix.lower() in AUDIO_EXTENSIONS:
+                    resolved = path.resolve()
+                    unique_files[str(resolved)] = (resolved, label)
+
+    protocol_path = (
+        dataset_root / "LA" / "LA" / "ASVspoof2019_LA_cm_protocols" / "ASVspoof2019.LA.cm.dev.trl.txt"
+    )
+    audio_dir = dataset_root / "LA" / "LA" / "ASVspoof2019_LA_dev" / "flac"
+    if protocol_path.exists() and audio_dir.exists():
+        with open(protocol_path, "r", encoding="utf-8") as file:
+            for line in file:
+                parts = line.strip().split()
+                if len(parts) < 5:
+                    continue
+                utterance_id = parts[1]
+                label = _normalize_label(parts[-1].lower())
+                if label is None:
+                    continue
+                audio_path = audio_dir / f"{utterance_id}.flac"
+                if audio_path.exists():
+                    resolved = audio_path.resolve()
+                    unique_files[str(resolved)] = (resolved, label)
+
+    if not unique_files:
+        raise RuntimeError("No audio files found. Check MongoDB dataset_samples and dataset/ folders.")
+
+    chunked_items: list[tuple[Path, int, int | None]] = []
+    for file_path, label in unique_files.values():
+        chunked_items.extend(_expand_file_to_chunks(file_path, label))
+
+    labels = [label for _, label, _ in chunked_items]
+    print("\nDataset information")
+    print("-------------------")
+    print(f"Unique audio files:  {len(unique_files)}")
+    print(f"Total 3s segments:   {len(chunked_items)}")
+    print(f"Real / Bonafide (0): {labels.count(0)}")
+    print(f"Fake / Spoof (1):    {labels.count(1)}")
+
+    if len(set(labels)) != 2:
+        raise RuntimeError("Both classes are required: real (0) and fake (1).")
+
+    return chunked_items
+
+
+class AudioClassifier(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.spectrogram = T.MelSpectrogram(
+            sample_rate=SAMPLE_RATE,
+            n_fft=512,
+            hop_length=160,
+            n_mels=64,
+        )
+        self.to_db = T.AmplitudeToDB(top_db=80.0)
+
+        # 3 input channels: [Normalized Log-Mel, Delta, Delta-Delta]
+        self.conv = nn.Sequential(
+            nn.Conv2d(3, 24, kernel_size=3, stride=1, padding=1),
+            nn.BatchNorm2d(24),
+            nn.ReLU(),
+            nn.MaxPool2d(2, 2),
+
+            nn.Conv2d(24, 48, kernel_size=3, stride=1, padding=1),
+            nn.BatchNorm2d(48),
+            nn.ReLU(),
+            nn.MaxPool2d(2, 2),
+
+            nn.Conv2d(48, 96, kernel_size=3, stride=1, padding=1),
+            nn.BatchNorm2d(96),
+            nn.ReLU(),
+            nn.AdaptiveAvgPool2d((1, 1)),
+        )
+
+        self.fc = nn.Sequential(
+            nn.Flatten(),
+            nn.Dropout(0.3),
+            nn.Linear(96, 1),
+        )
+
+    def forward(self, waveform):
+        spec = self.to_db(self.spectrogram(waveform))  # [batch, 64, time]
+        mean = spec.mean(dim=(-1, -2), keepdim=True)
+        std = spec.std(dim=(-1, -2), keepdim=True).clamp_min(1e-5)
+        spec = (spec - mean) / std
+
+        delta1 = F_audio.compute_deltas(spec)
+        delta2 = F_audio.compute_deltas(delta1)
+        features_in = torch.stack([spec, delta1, delta2], dim=1)  # [batch, 3, 64, time]
+
+        features = self.conv(features_in)
+        logits = self.fc(features)
+        return logits.squeeze(1)
+
+
+def split_dataset(items):
+    # Group by source file path so chunks from the same file never leak between train and val/test
+    groups = [str(path) for path, _, _ in items]
+    indices = np.arange(len(items))
+
+    gss_test = GroupShuffleSplit(n_splits=1, test_size=0.20, random_state=SEED)
+    train_val_idx, test_idx = next(gss_test.split(indices, groups=groups))
+
+    train_val_groups = [groups[i] for i in train_val_idx]
+    gss_val = GroupShuffleSplit(n_splits=1, test_size=0.20, random_state=SEED)
+    rel_train_idx, rel_val_idx = next(gss_val.split(train_val_idx, groups=train_val_groups))
+
+    train_idx = train_val_idx[rel_train_idx]
+    val_idx = train_val_idx[rel_val_idx]
+
+    print("\nData split (grouped by source file)")
+    print("-----------------------------------")
+    print(f"Training segments:   {len(train_idx)}")
+    print(f"Validation segments: {len(val_idx)}")
+    print(f"Testing segments:    {len(test_idx)}")
+
+    return train_idx, val_idx, test_idx
+
+
+def build_balanced_sampler(items, train_idx) -> WeightedRandomSampler:
+    train_labels = [items[i][1] for i in train_idx]
+    class_counts = np.bincount(train_labels, minlength=2).clip(min=1)
+    class_weights = 1.0 / class_counts
+    sample_weights = torch.DoubleTensor([class_weights[lbl] for lbl in train_labels])
+    return WeightedRandomSampler(
+        weights=sample_weights,
+        num_samples=len(sample_weights),
+        replacement=True,
+    )
+
+
+def calculate_metrics(labels, probabilities, threshold=THRESHOLD):
+    labels = np.asarray(labels).astype(int)
+    probabilities = np.asarray(probabilities)
+    predictions = (probabilities >= threshold).astype(int)
+
+    tn, fp, fn, tp = confusion_matrix(labels, predictions, labels=[0, 1]).ravel()
+    accuracy = accuracy_score(labels, predictions)
+    precision = precision_score(labels, predictions, zero_division=0)
+    recall = recall_score(labels, predictions, zero_division=0)
+    f1 = f1_score(labels, predictions, zero_division=0)
+
+    false_positive_rate = fp / (fp + tn) if (fp + tn) else 0.0
+    false_negative_rate = fn / (fn + tp) if (fn + tp) else 0.0
+    specificity = tn / (tn + fp) if (tn + fp) else 0.0
+
+    try:
+        roc_auc = roc_auc_score(labels, probabilities)
+    except ValueError:
+        roc_auc = None
+
+    eer = None
+    if len(np.unique(labels)) == 2:
+        fpr, tpr, _ = roc_curve(labels, probabilities)
+        fnr = 1.0 - tpr
+        eer_index = np.nanargmin(np.abs(fpr - fnr))
+        eer = float((fpr[eer_index] + fnr[eer_index]) / 2.0)
+
+    return {
+        "accuracy": float(accuracy),
+        "precision": float(precision),
+        "recall": float(recall),
+        "f1_score": float(f1),
+        "roc_auc": float(roc_auc) if roc_auc is not None else None,
+        "eer_approx": eer,
+        "specificity": float(specificity),
+        "false_positive_rate": float(false_positive_rate),
+        "false_negative_rate": float(false_negative_rate),
+        "true_negative": int(tn),
+        "false_positive": int(fp),
+        "false_negative": int(fn),
+        "true_positive": int(tp),
+    }
+
+
+def evaluate_model(model, loader, criterion, device):
+    model.eval()
+    total_loss = 0.0
+    all_labels = []
+    all_probabilities = []
+
+    with torch.no_grad():
+        for waveforms, labels in loader:
+            waveforms = waveforms.to(device)
+            labels = labels.to(device)
+            logits = model(waveforms)
+            loss = criterion(logits, labels)
+            probabilities = torch.sigmoid(logits)
+
+            total_loss += loss.item() * len(labels)
+            all_labels.extend(labels.cpu().numpy().tolist())
+            all_probabilities.extend(probabilities.cpu().numpy().tolist())
+
+    average_loss = total_loss / len(loader.dataset)
+    metrics = calculate_metrics(all_labels, all_probabilities)
+    return average_loss, metrics
+
+
+def train():
+    set_seed()
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"\nUsing device: {device}")
+
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+
+    items = collect_items(DATASET_DIR)
+    train_idx, val_idx, test_idx = split_dataset(items)
+
+    train_dataset = CombinedVoiceDataset(items, augment=True)
+    eval_dataset = CombinedVoiceDataset(items, augment=False)
+
+    train_sampler = build_balanced_sampler(items, train_idx)
+
+    train_loader = DataLoader(
+        Subset(train_dataset, train_idx),
+        batch_size=BATCH_SIZE,
+        sampler=train_sampler,
+        num_workers=0,
+    )
+    val_loader = DataLoader(
+        Subset(eval_dataset, val_idx),
+        batch_size=BATCH_SIZE,
+        shuffle=False,
+        num_workers=0,
+    )
+    test_loader = DataLoader(
+        Subset(eval_dataset, test_idx),
+        batch_size=BATCH_SIZE,
+        shuffle=False,
+        num_workers=0,
+    )
+
+    model = AudioClassifier().to(device)
+    criterion = nn.BCEWithLogitsLoss()
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=LEARNING_RATE,
+        weight_decay=WEIGHT_DECAY,
+    )
+
+    best_val_loss = float("inf")
+
+    for epoch in range(EPOCHS):
+        model.train()
+        running_loss = 0.0
+
+        for waveforms, labels in train_loader:
+            waveforms = waveforms.to(device)
+            labels = labels.to(device)
+
+            optimizer.zero_grad()
+            logits = model(waveforms)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item() * len(labels)
+
+        train_loss = running_loss / len(train_loader.dataset)
+        val_loss, val_metrics = evaluate_model(model, val_loader, criterion, device)
+
+        print(
+            f"\nEpoch [{epoch + 1}/{EPOCHS}]"
+            f"\nTrain loss: {train_loss:.4f}"
+            f"\nVal loss:   {val_loss:.4f}"
+            f"\nVal accuracy: {val_metrics['accuracy']:.4f}"
+            f"\nVal precision: {val_metrics['precision']:.4f}"
+            f"\nVal recall: {val_metrics['recall']:.4f}"
+            f"\nVal F1: {val_metrics['f1_score']:.4f}"
+            f"\nVal FPR: {val_metrics['false_positive_rate']:.4f}"
+        )
+
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
+            checkpoint = {
+                "model_state_dict": model.state_dict(),
+                "sample_rate": SAMPLE_RATE,
+                "duration_seconds": DURATION_SECONDS,
+                "threshold": THRESHOLD,
+                "in_channels": 3,
+                "labels": {"0": "REAL", "1": "FAKE"},
+            }
+            torch.save(checkpoint, MODEL_PATH)
+            print("Best model saved.")
+
+    print("\nLoading best model for final test evaluation...")
+    checkpoint = torch.load(MODEL_PATH, map_location=device)
+    model.load_state_dict(checkpoint["model_state_dict"])
+
+    test_loss, test_metrics = evaluate_model(model, test_loader, criterion, device)
+    test_metrics["test_loss"] = float(test_loss)
+    test_metrics["threshold"] = THRESHOLD
+
+    print("\n========== FINAL TEST RESULTS ==========")
+    for name, value in test_metrics.items():
+        print(f"{name}: {value}")
+
+    with open(METRICS_PATH, "w", encoding="utf-8") as file:
+        json.dump(test_metrics, file, indent=4)
+
+    print(f"\nMetrics saved to: {METRICS_PATH}")
+
+
+def predict_audio(audio_path):
+    audio_path = Path(audio_path)
+    if not audio_path.exists():
+        raise FileNotFoundError(f"Audio file not found: {audio_path}")
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(f"Trained model not found: {MODEL_PATH}. Run training first.")
+
+    checkpoint = torch.load(MODEL_PATH, map_location=device)
+    model = AudioClassifier().to(device)
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model.eval()
+
+    windows = extract_multi_windows(audio_path, num_windows=5).to(device)
+
+    with torch.no_grad():
+        logits = model(windows)
+        fake_probability = torch.sigmoid(logits).mean().item()
+
+    real_probability = 1.0 - fake_probability
+    threshold = float(checkpoint.get("threshold", THRESHOLD))
+    prediction = "FAKE / SPOOF" if fake_probability >= threshold else "REAL / BONAFIDE"
+
+    print("\n========== VOICEGUARD PREDICTION ==========")
+    print(f"Audio file: {audio_path}")
+    print(f"Prediction: {prediction}")
+    print(f"Fake probability: {fake_probability * 100:.2f}%")
+    print(f"Real probability: {real_probability * 100:.2f}%")
+    print(f"Decision threshold: {threshold:.2f}")
+
+    return {
+        "filename": str(audio_path),
+        "prediction": prediction,
+        "fake_probability": round(fake_probability, 6),
+        "real_probability": round(real_probability, 6),
+        "threshold": threshold,
+    }
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="VoiceGuard AI audio deepfake detection")
+    parser.add_argument("--mode", choices=["train", "predict"], default="train")
+    parser.add_argument("--audio", type=str, default=None)
+    args = parser.parse_args()
+
+    if args.mode == "train":
+        train()
+    elif args.mode == "predict":
+        if not args.audio:
+            parser.error("--audio is required when mode is predict")
+        result = predict_audio(args.audio)
+        print("\nPrediction JSON:")
+        print(json.dumps(result, indent=4))
