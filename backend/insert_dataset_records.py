@@ -146,19 +146,14 @@ def main():
                     "duration_sec": duration_sec,
                     "updated_at": now,
                 }
-
+#ignore previous records with same file_path, only insert if not exists
                 operations.append(
-                    UpdateOne(
-                        {"file_path": rel_path},
-                        {
-                            "$set": doc,
-                            "$setOnInsert": {
-                                "created_at": now
-                            },
-                        },
-                        upsert=True,
-                    )
-                )
+    UpdateOne(
+        {"file_path": rel_path},
+        {"$setOnInsert": doc},
+        upsert=True,
+    )
+)
 
                 processed_count += 1
 
