@@ -1,3 +1,4 @@
+
 import { useState } from "react";
 import {
   Upload,
@@ -72,8 +73,10 @@ function ManualTestingPage() {
       }
 
       const data = await response.json();
+
       setResult({
         risk: data.risk_score,
+        isDeepfake: data.is_deepfake,
         status: data.is_deepfake ? "Deepfake Detected" : "Verified Human",
         spectral: data.anomalies?.length > 0 ? "Anomaly Detected" : "Normal Energy Distribution",
         pitch: data.is_deepfake ? "Unnatural (Vocoder Trace)" : "Natural Human Prosody",
@@ -295,7 +298,7 @@ function ManualTestingPage() {
               </div>
             </div>
 
-            {result.risk > 70 && (
+            {result.isDeepfake && (
               <div className="manual-warning-box">
                 <AlertTriangle />
                 <div>
