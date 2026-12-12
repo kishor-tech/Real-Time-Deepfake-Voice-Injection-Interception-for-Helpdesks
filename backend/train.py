@@ -1068,3 +1068,4 @@ if __name__ == "__main__":
 
         print("\nPrediction JSON:")
         print(json.dumps(result, indent=4))
+#working model
