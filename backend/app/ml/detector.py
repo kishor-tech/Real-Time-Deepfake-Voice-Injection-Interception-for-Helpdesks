@@ -1,4 +1,3 @@
-
 import os
 from typing import Any, Dict, List
 
@@ -6,58 +5,58 @@ import miniaudio
 import numpy as np
 import torch
 import torch.nn as nn
+import torchaudio.functional as F_audio
 import torchaudio.transforms as T
 
 
 class AudioClassifier(nn.Module):
     def __init__(self, sample_rate: int = 16000):
         super().__init__()
-
         self.spectrogram = T.MelSpectrogram(
             sample_rate=sample_rate,
             n_fft=512,
             hop_length=160,
             n_mels=64,
         )
-
         self.to_db = T.AmplitudeToDB(top_db=80.0)
 
+        # 3 input channels: [Per-bin Normalized Log-Mel, Delta, Delta-Delta]
         self.conv = nn.Sequential(
-            nn.Conv2d(1, 16, kernel_size=3, stride=1, padding=1),
-            nn.BatchNorm2d(16),
+            nn.Conv2d(3, 24, kernel_size=3, stride=1, padding=1),
+            nn.BatchNorm2d(24),
             nn.ReLU(),
             nn.MaxPool2d(2, 2),
 
-            nn.Conv2d(16, 32, kernel_size=3, stride=1, padding=1),
-            nn.BatchNorm2d(32),
+            nn.Conv2d(24, 48, kernel_size=3, stride=1, padding=1),
+            nn.BatchNorm2d(48),
             nn.ReLU(),
             nn.MaxPool2d(2, 2),
 
-            nn.Conv2d(32, 64, kernel_size=3, stride=1, padding=1),
-            nn.BatchNorm2d(64),
+            nn.Conv2d(48, 96, kernel_size=3, stride=1, padding=1),
+            nn.BatchNorm2d(96),
             nn.ReLU(),
             nn.AdaptiveAvgPool2d((1, 1)),
         )
 
         self.fc = nn.Sequential(
             nn.Flatten(),
-            nn.Dropout(0.2),
-            nn.Linear(64, 1),
+            nn.Dropout(0.3),
+            nn.Linear(96, 1),
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        spec = self.to_db(self.spectrogram(x)).unsqueeze(1)
-
-        mean = spec.mean(dim=(-1, -2), keepdim=True)
-        std = spec.std(dim=(-1, -2), keepdim=True).clamp_min(1e-5)
-
+    def forward(self, waveform):
+        spec = self.to_db(self.spectrogram(waveform))
+        mean = spec.mean(dim=-1, keepdim=True)
+        std = spec.std(dim=-1, keepdim=True).clamp_min(1e-5)
         spec = (spec - mean) / std
 
-        features = self.conv(spec)
+        delta1 = F_audio.compute_deltas(spec)
+        delta2 = F_audio.compute_deltas(delta1)
+        features_in = torch.stack([spec, delta1, delta2], dim=1)
 
-        # Return raw logits.
-        # Apply sigmoid only during inference.
-        return self.fc(features)
+        features = self.conv(features_in)
+        logits = self.fc(features)
+        return logits.squeeze(1)
 
 
 class VoiceDeepfakeDetector:
@@ -86,7 +85,7 @@ class VoiceDeepfakeDetector:
             checkpoint = torch.load(
                 model_path,
                 map_location=self.device,
-                weights_only=True,
+                weights_only=False,
             )
 
             # Support both checkpoint formats:
