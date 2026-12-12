@@ -15,7 +15,8 @@ __pycache__/
 #Training image
 backend/confusion_matrix.png
 # Dataset
-
+backend/dataset/real
+backend/dataset/fake
 backend/app/ml/saved_models/evaluation_metrics.json
 # Node / Vite
 node_modules/
