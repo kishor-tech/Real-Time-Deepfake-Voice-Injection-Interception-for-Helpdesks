@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect, useRef } from 'react';
 import './AgentDashboard.css';
 import Navbar from '../../components/Navbar';
@@ -7,11 +8,48 @@ export default function AgentDashboard() {
   const [riskScore, setRiskScore] = useState(0.0);
   const [anomalies, setAnomalies] = useState([]);
   const [isConnected, setIsConnected] = useState(false);
-  const [audioHeights, setAudioHeights] = useState([40, 65, 30, 85, 95, 45, 20, 60, 75, 90, 100, 80, 50, 30, 70, 85, 40, 90, 60, 30, 75, 40, 20, 55]);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingError, setRecordingError] = useState('');
+
+  const [audioHeights, setAudioHeights] = useState([
+    40, 65, 30, 85, 95, 45, 20, 60, 75, 90, 100, 80,
+    50, 30, 70, 85, 40, 90, 60, 30, 75, 40, 20, 55
+  ]);
+
   const socketRef = useRef(null);
+  const streamRef = useRef(null);
+  const audioContextRef = useRef(null);
+  const processorRef = useRef(null);
+  const sourceRef = useRef(null);
+  const gainRef = useRef(null);
+
+  // Convert browser microphone audio to the backend's 16 kHz PCM format.
+  const resampleAudio = (input, inputRate, outputRate) => {
+    if (inputRate === outputRate) return input;
+
+    const ratio = inputRate / outputRate;
+    const outputLength = Math.floor(input.length / ratio);
+    const output = new Float32Array(outputLength);
+
+    for (let i = 0; i < outputLength; i++) {
+      const position = i * ratio;
+      const index = Math.floor(position);
+      const fraction = position - index;
+
+      const first = input[index] || 0;
+      const second = input[index + 1] || first;
+
+      output[i] = first + (second - first) * fraction;
+    }
+
+    return output;
+  };
 
   useEffect(() => {
-    const socket = new WebSocket('ws://127.0.0.1:8000/ws/audio-stream');
+    const socket = new WebSocket(
+      'ws://127.0.0.1:8000/ws/audio-stream'
+    );
+
     socketRef.current = socket;
 
     socket.onopen = () => {
@@ -20,11 +58,26 @@ export default function AgentDashboard() {
     };
 
     socket.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      setRiskScore(data.risk_score);
-      setCallStatus(data.is_deepfake ? 'threat' : 'safe');
-      setAnomalies(data.anomalies || []);
-      setAudioHeights(prev => prev.map(() => Math.floor(Math.random() * 85) + 15));
+      try {
+        const data = JSON.parse(event.data);
+
+        // Buffering and error messages may not contain a risk score.
+        if (typeof data.risk_score === 'number') {
+          setRiskScore(data.risk_score);
+          setCallStatus(data.is_deepfake ? 'threat' : 'safe');
+          setAnomalies(data.anomalies || []);
+
+          setAudioHeights(prev =>
+            prev.map(() => Math.floor(Math.random() * 85) + 15)
+          );
+        }
+
+        if (data.error) {
+          console.error('VoiceGuard stream error:', data.error);
+        }
+      } catch (error) {
+        console.error('Invalid WebSocket response:', error);
+      }
     };
 
     socket.onclose = () => {
@@ -32,10 +85,129 @@ export default function AgentDashboard() {
       setIsConnected(false);
     };
 
+    socket.onerror = (error) => {
+      console.error('WebSocket error:', error);
+    };
+
     return () => {
-      if (socketRef.current) socketRef.current.close();
+      stopRecording();
+      socket.close();
     };
   }, []);
+
+  const startRecording = async () => {
+    if (isRecording) return;
+
+    setRecordingError('');
+
+    if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
+      setRecordingError('VoiceGuard server is not connected. Please check the backend.');
+      return;
+    }
+
+    try {
+      const microphoneStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+
+      streamRef.current = microphoneStream;
+
+      const audioContext = new AudioContext();
+      audioContextRef.current = audioContext;
+
+      await audioContext.resume();
+
+      const source = audioContext.createMediaStreamSource(microphoneStream);
+      sourceRef.current = source;
+
+      // ScriptProcessor sends microphone audio in small chunks.
+      const processor = audioContext.createScriptProcessor(4096, 1, 1);
+      processorRef.current = processor;
+
+      const gain = audioContext.createGain();
+      gain.gain.value = 0;
+      gainRef.current = gain;
+
+      processor.onaudioprocess = (event) => {
+        const socket = socketRef.current;
+
+        if (!socket || socket.readyState !== WebSocket.OPEN) return;
+
+        const input = event.inputBuffer.getChannelData(0);
+
+        const resampled = resampleAudio(
+          input,
+          audioContext.sampleRate,
+          16000
+        );
+
+        const pcm16 = new Int16Array(resampled.length);
+
+        for (let i = 0; i < resampled.length; i++) {
+          const sample = Math.max(-1, Math.min(1, resampled[i]));
+
+          pcm16[i] = sample < 0
+            ? sample * 32768
+            : sample * 32767;
+        }
+
+        socket.send(pcm16.buffer);
+      };
+
+      source.connect(processor);
+      processor.connect(gain);
+      gain.connect(audioContext.destination);
+
+      setIsRecording(true);
+      console.log('Microphone recording started');
+    } catch (error) {
+      console.error('Microphone error:', error);
+
+      setRecordingError(
+        error.name === 'NotAllowedError'
+          ? 'Microphone permission denied. Please allow microphone access.'
+          : error.message || 'Unable to start microphone recording.'
+      );
+
+      stopRecording();
+    }
+  };
+
+  const stopRecording = () => {
+    if (processorRef.current) {
+      processorRef.current.onaudioprocess = null;
+      processorRef.current.disconnect();
+      processorRef.current = null;
+    }
+
+    if (sourceRef.current) {
+      sourceRef.current.disconnect();
+      sourceRef.current = null;
+    }
+
+    if (gainRef.current) {
+      gainRef.current.disconnect();
+      gainRef.current = null;
+    }
+
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+    }
+
+    if (audioContextRef.current) {
+      audioContextRef.current.close().catch(console.error);
+      audioContextRef.current = null;
+    }
+
+    setIsRecording(false);
+    console.log('Microphone recording stopped');
+  };
 
   return (
     <div className="dashboard-container">
@@ -63,7 +235,7 @@ export default function AgentDashboard() {
               </div>
               <div>
                 <p className="meta-label">Audio Stream</p>
-                <p className="meta-value">G.711 PCM 8kHz</p>
+                <p className="meta-value">16 kHz PCM Mono</p>
               </div>
             </div>
           </div>
@@ -75,7 +247,9 @@ export default function AgentDashboard() {
               {audioHeights.map((height, i) => (
                 <div
                   key={i}
-                  className={`waveform-bar ${i > 14 && callStatus === 'threat' ? 'threat' : ''}`}
+                  className={`waveform-bar ${
+                    i > 14 && callStatus === 'threat' ? 'threat' : ''
+                  }`}
                   style={{ height: `${height}%` }}
                 />
               ))}
@@ -85,8 +259,53 @@ export default function AgentDashboard() {
               <div className="alert-banner">
                 <span>⚠️</span>
                 <span>
-                  <strong>Anomaly Flagged:</strong> {anomalies.length > 0 ? anomalies.join(' • ') : 'Synthetic vocal artifact detected.'}
+                  <strong>Anomaly Flagged:</strong>{' '}
+                  {anomalies.length > 0
+                    ? anomalies.join(' • ')
+                    : 'Synthetic vocal artifact detected.'}
                 </span>
+              </div>
+            )}
+
+            {/* Added microphone recording controls */}
+            <div style={{
+              display: 'flex',
+              gap: '12px',
+              marginTop: '20px',
+              flexWrap: 'wrap'
+            }}>
+              <button
+                className="btn-action btn-escalate"
+                onClick={startRecording}
+                disabled={!isConnected || isRecording}
+                type="button"
+              >
+                {isRecording ? 'Recording...' : '🎙️ Start Recording'}
+              </button>
+
+              <button
+                className="btn-action btn-terminate"
+                onClick={stopRecording}
+                disabled={!isRecording}
+                type="button"
+              >
+                ⏹ Stop Recording
+              </button>
+            </div>
+
+            <p style={{ marginTop: '10px' }}>
+              Microphone Status:{' '}
+              <strong>
+                {isRecording
+                  ? 'Recording and streaming'
+                  : 'Microphone inactive'}
+              </strong>
+            </p>
+
+            {recordingError && (
+              <div className="alert-banner">
+                <span>⚠️</span>
+                <span>{recordingError}</span>
               </div>
             )}
           </div>
@@ -95,11 +314,13 @@ export default function AgentDashboard() {
         <div>
           <div className="dashboard-card">
             <p className="card-title-sm">Deepfake Risk Assessment</p>
-            
+
             <div className={`score-box ${callStatus}`}>
               <span className="score-number">{riskScore}%</span>
               <span className="score-label">
-                {callStatus === 'threat' ? 'High Risk - Deepfake Voice' : 'Low Risk - Human Caller'}
+                {callStatus === 'threat'
+                  ? 'High Risk - Deepfake Voice'
+                  : 'Low Risk - Not Flagged'}
               </span>
             </div>
 
@@ -109,16 +330,18 @@ export default function AgentDashboard() {
                 {callStatus === 'threat' ? 'Detected ⚠️' : 'Normal'}
               </span>
             </div>
+
             <div className="metric-row">
               <span className="metric-name">Software Injection</span>
               <span className={callStatus === 'threat' ? 'metric-status-threat' : 'metric-status-safe'}>
-                {callStatus === 'threat' ? 'Positive ⚠️' : 'Negative'}
+                {callStatus === 'threat' ? 'Positive ⚠️' : 'Not Measured'}
               </span>
             </div>
+
             <div className="metric-row">
               <span className="metric-name">Pitch Consistency</span>
               <span className={callStatus === 'threat' ? 'metric-status-warning' : 'metric-status-safe'}>
-                {callStatus === 'threat' ? 'Unnatural' : 'Natural'}
+                {callStatus === 'threat' ? 'Potential Anomaly' : 'Not Measured'}
               </span>
             </div>
           </div>
@@ -126,22 +349,22 @@ export default function AgentDashboard() {
           <div className="dashboard-card">
             <p className="card-title-sm">Immediate Actions</p>
 
-            <button 
+            <button
               className="btn-action btn-terminate"
               onClick={() => setCallStatus('terminated')}
             >
-               Terminate Call Immediately
+              Terminate Call Immediately
             </button>
 
             <button className="btn-action btn-escalate">
-               Escalate to Security
+              Escalate to Security
             </button>
 
-            <button 
+            <button
               className="btn-action btn-override"
               onClick={() => setCallStatus('safe')}
             >
-               Override: Mark as Safe
+              Override: Mark as Safe
             </button>
           </div>
         </div>
