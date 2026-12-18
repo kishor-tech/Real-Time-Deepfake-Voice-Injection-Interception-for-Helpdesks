@@ -9,17 +9,18 @@ import {
   ArrowRight,
   LockKeyhole,
   ScanSearch,
-  ChevronRight
+  ChevronRight,
+  LogIn,
+  UserPlus
 } from "lucide-react";
 
 import "./Home.css";
 
 const navigation = [
-      { label: "Home", path: "/" },
-  { label: "Live Dashboard", path: "/agentdashboard" },
-  { label: "Manual Test", path: "/manual-test" },
-  { label: "Call Logs", path: "/calllogs" },
-  { label: "Settings", path: "/settings" }
+  { label: "Home", path: "/" },
+  { label: "Voice Detection", path: "/login" },
+  { label: "AI Analysis", path: "/login" },
+  { label: "Call Monitoring", path: "/login" }
 ];
 
 const features = [
@@ -28,21 +29,21 @@ const features = [
     title: "Voice Detection",
     description:
       "Analyze voice recordings and identify suspicious synthetic speech patterns.",
-    path: "/manual-test"
+    path: "/login"
   },
   {
     icon: ScanSearch,
     title: "AI Analysis",
     description:
       "Use intelligent audio analysis to help distinguish genuine and manipulated voices.",
-    path: "/manual-test"
+    path: "/login"
   },
   {
     icon: FileSearch,
     title: "Call Monitoring",
     description:
       "Review call activity, detection results, and previous analysis records.",
-    path: "/calllogs"
+    path: "/login"
   }
 ];
 
@@ -51,21 +52,19 @@ function Home() {
     <div className="home-page">
 
       {/* HEADER */}
-
       <header className="home-header">
 
         <Link to="/" className="home-brand">
           <div className="brand-icon">
             <ShieldCheck size={23} />
           </div>
-
           <span>VoiceGuard AI</span>
         </Link>
 
         <nav className="home-nav">
           {navigation.map((item) => (
             <Link
-              key={item.path}
+              key={item.label}
               to={item.path}
               className="nav-link"
             >
@@ -74,17 +73,23 @@ function Home() {
           ))}
         </nav>
 
-        <div className="system-status">
-          <span className="status-dot"></span>
-          SYSTEM ACTIVE
+        <div className="home-auth-actions">
+          <Link to="/login" className="home-login-btn">
+            <LogIn size={16} />
+            Login
+          </Link>
+
+          <Link to="/register" className="home-register-btn">
+            <UserPlus size={16} />
+            Register
+          </Link>
         </div>
 
       </header>
 
       <main>
 
-        {/* HERO SECTION */}
-
+       
         <section className="hero-section">
 
           <div className="hero-content">
@@ -108,20 +113,14 @@ function Home() {
 
             <div className="hero-actions">
 
-              <Link
-                to="/agentdashboard"
-                className="primary-button"
-              >
-                Explore Dashboard
+              <Link to="/login" className="primary-button">
+                Get Started
                 <ArrowRight size={18} />
               </Link>
 
-              <Link
-                to="/manual-test"
-                className="secondary-button"
-              >
-                Analyze Audio
-                <AudioLines size={18} />
+              <Link to="/register" className="secondary-button">
+                Create Account
+                <UserPlus size={18} />
               </Link>
 
             </div>
@@ -140,8 +139,7 @@ function Home() {
 
           </div>
 
-          {/* AUDIO VISUAL */}
-
+         
           <div className="hero-visual">
 
             <div className="visual-glow"></div>
@@ -162,17 +160,12 @@ function Home() {
               </div>
 
               <div className="visual-heading">
-
                 <span>VOICE INTELLIGENCE</span>
-
                 <h2>Audio Protection</h2>
-
                 <p>Analyze. Detect. Protect.</p>
-
               </div>
 
-              {/* AUDIO WAVEFORM */}
-
+             
               <div className="waveform">
                 {Array.from({ length: 40 }, (_, i) => (
                   <span
@@ -193,7 +186,6 @@ function Home() {
                   <span className="visual-label">
                     ANALYSIS ENGINE
                   </span>
-
                   <strong>AI Voice Detection</strong>
                 </div>
 
@@ -203,24 +195,19 @@ function Home() {
 
             </div>
 
-            {/* FLOATING LABELS */}
-
             <div className="floating-tag tag-one">
               <ShieldCheck size={17} />
-              {/* <span>Voice Security</span> */}
             </div>
 
             <div className="floating-tag tag-two">
               <Activity size={17} />
-              {/* <span>Intelligent Analysis</span> */}
             </div>
 
           </div>
 
         </section>
 
-        {/* FEATURES SECTION */}
-
+        
         <section className="features-section">
 
           <div className="section-heading">
@@ -270,7 +257,7 @@ function Home() {
                     to={feature.path}
                     className="feature-link"
                   >
-                    Explore feature
+                    Login to explore
                     <ChevronRight size={16} />
                   </Link>
 
@@ -283,12 +270,10 @@ function Home() {
 
         </section>
 
-        {/* CALL TO ACTION */}
-
+     
         <section className="home-cta">
 
           <div>
-
             <span className="section-kicker">
               TAKE CONTROL
             </span>
@@ -298,16 +283,13 @@ function Home() {
             </h2>
 
             <p>
-              Start exploring your VoiceGuard AI workspace.
+              Sign in to access your VoiceGuard AI workspace.
             </p>
 
           </div>
 
-          <Link
-            to="/agentdashboard"
-            className="primary-button"
-          >
-            Get Started
+          <Link to="/login" className="primary-button">
+            Login Now
             <ArrowRight size={18} />
           </Link>
 
@@ -315,8 +297,7 @@ function Home() {
 
       </main>
 
-      {/* FOOTER */}
-
+     
       <footer className="home-footer">
 
         <Link to="/" className="footer-brand">

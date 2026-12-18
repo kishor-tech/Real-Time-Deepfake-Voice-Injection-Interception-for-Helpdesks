@@ -1046,3 +1046,77 @@
   }
 
 }
+
+/* LOGIN AND REGISTER HEADER BUTTONS */
+
+.home-auth-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.home-login-btn,
+.home-register-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 17px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+  transition: 0.2s ease;
+}
+
+.home-login-btn {
+  color: #cbd5e1;
+  border: 1px solid #34445c;
+  background: #111a2b;
+}
+
+.home-login-btn:hover {
+  color: #38bdf8;
+  border-color: #38bdf8;
+}
+
+.home-register-btn {
+  color: white;
+  background: #0284c7;
+  border: 1px solid #0284c7;
+}
+
+.home-register-btn:hover {
+  background: #0369a1;
+  border-color: #0369a1;
+  transform: translateY(-1px);
+}
+
+@media (max-width: 850px) {
+  .home-header {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+
+  .home-nav {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  .home-auth-actions {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 480px) {
+  .home-auth-actions {
+    gap: 6px;
+  }
+
+  .home-login-btn,
+  .home-register-btn {
+    padding: 9px 11px;
+    font-size: 12px;
+  }
+}
