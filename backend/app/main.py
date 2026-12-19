@@ -1,6 +1,13 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api import call_logs, audio_upload, settings
+
+from app.api import (
+    call_logs,
+    audio_upload,
+    settings,
+    auth
+)
+
 from app.websocket import stream
 
 app = FastAPI(
@@ -9,7 +16,6 @@ app = FastAPI(
     description="Real-time Deepfake Voice Detection & Incident Analytics Server"
 )
 
-# CORS setup for frontend development servers
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -23,19 +29,27 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
+# API Routes
+app.include_router(auth.router)
 app.include_router(call_logs.router)
 app.include_router(audio_upload.router)
 app.include_router(settings.router)
 app.include_router(stream.router)
 
+
 @app.get("/")
 def health_check():
-    return {"status": "online", "service": "VoiceGuard AI Engine"}
+    return {
+        "status": "online",
+        "service": "VoiceGuard AI Engine"
+    }
+
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)
-
-
-     
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=True
+    )

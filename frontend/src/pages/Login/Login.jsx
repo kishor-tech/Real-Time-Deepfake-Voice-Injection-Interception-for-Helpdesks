@@ -12,6 +12,7 @@ import {
   Headphones
 } from "lucide-react";
 
+import api from "../../api/axios";
 import "./Login.css";
 
 const Login = () => {
@@ -24,7 +25,7 @@ const Login = () => {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
     setError("");
 
@@ -40,61 +41,64 @@ const Login = () => {
 
     setLoading(true);
 
-    const normalizedEmail = email.trim().toLowerCase();
+    try {
+      const response = await api.post("/auth/login", {
+        email: email.trim().toLowerCase(),
+        password
+      });
 
-    
-    const AGENT_EMAIL = "agent@voiceguard.ai";
-    const AGENT_PASSWORD = "Agent@123";
+      const { access_token, user } = response.data;
 
-    if (
-      normalizedEmail === AGENT_EMAIL &&
-      password === AGENT_PASSWORD
-    ) {
-      const session = {
-        name: "VoiceGuard Agent",
-        email: normalizedEmail,
-        role: "agent"
-      };
+      // Clear previous session
+      localStorage.removeItem("voiceguard_access_token");
+      sessionStorage.removeItem("voiceguard_access_token");
+      localStorage.removeItem("voiceguard_user");
+      sessionStorage.removeItem("voiceguard_user");
 
-      localStorage.setItem(
-        "voiceguard_demo_session",
-        JSON.stringify(session)
-      );
+      // Store token based on Remember Me
+      const storage = rememberMe ? localStorage : sessionStorage;
 
-      navigate("/agentdashboard");
-      return;
-    }
+      storage.setItem("voiceguard_access_token", access_token);
+      storage.setItem("voiceguard_user", JSON.stringify(user));
 
-   
-    const savedUsers = JSON.parse(
-      localStorage.getItem("voiceguard_demo_users") || "[]"
-    );
+      // Role-based navigation
+      if (user.role === "agent") {
+        navigate("/agentdashboard", { replace: true });
+      } else if (user.role === "customer") {
+        navigate("/customer", { replace: true });
+      } else {
+        localStorage.removeItem("voiceguard_access_token");
+        sessionStorage.removeItem("voiceguard_access_token");
 
-    const customer = savedUsers.find(
-      (user) =>
-        user.email?.toLowerCase() === normalizedEmail &&
-        user.password === password &&
-        user.role === "customer"
-    );
+        setError("Your account has an invalid role.");
+      }
 
-    if (!customer) {
+    } catch (err) {
+      if (err.response) {
+        const status = err.response.status;
+        const detail = err.response.data?.detail;
+
+        if (status === 401) {
+          setError("Invalid email or password. Please try again.");
+        } else if (status === 403) {
+          setError(
+            typeof detail === "string"
+              ? detail
+              : "Your account has been disabled."
+          );
+        } else if (status === 422) {
+          setError("Please enter valid login details.");
+        } else {
+          setError("Login failed. Please try again.");
+        }
+      } else {
+        setError(
+          "Cannot connect to VoiceGuard AI server. Please try again."
+        );
+      }
+    } finally {
       setLoading(false);
-      setError("Invalid email or password. Please try again.");
-      return;
     }
-
-    const session = {
-      name: customer.name,
-      email: customer.email,
-      role: "customer"
-    };
-
-    localStorage.setItem(
-      "voiceguard_demo_session",
-      JSON.stringify(session)
-    );
-
-    navigate("/");
   };
 
   return (
@@ -105,8 +109,8 @@ const Login = () => {
 
       <div className="vg-login-container">
         <Link to="/" className="vg-auth-home-btn">
-  <span>←</span> Home
-</Link>
+          <span>←</span> Home
+        </Link>
 
         <Link to="/" className="vg-login-brand">
           <div className="vg-login-brand-icon">
@@ -120,7 +124,6 @@ const Login = () => {
           <p>Intelligent Voice Security Platform</p>
         </Link>
 
-        
         <div className="vg-login-card">
 
           <div className="vg-login-heading">
@@ -154,7 +157,6 @@ const Login = () => {
               />
             </div>
 
-            {/* PASSWORD */}
             <label className="vg-login-label" htmlFor="login-password">
               Password
             </label>
@@ -187,7 +189,6 @@ const Login = () => {
               </button>
             </div>
 
-           
             <div className="vg-login-options">
               <label className="vg-login-remember">
                 <input
@@ -210,7 +211,6 @@ const Login = () => {
               </div>
             )}
 
-          
             <button
               type="submit"
               className="vg-login-button"
@@ -222,12 +222,10 @@ const Login = () => {
 
           </form>
 
-        
           <div className="vg-login-divider">
             <span>OR</span>
           </div>
 
-        
           <p className="vg-login-register">
             Don't have an account?
             <Link to="/register"> Create Account</Link>
@@ -235,7 +233,6 @@ const Login = () => {
 
         </div>
 
-        
         <p className="vg-login-footer">
           © {new Date().getFullYear()} VoiceGuard AI. All rights reserved.
         </p>

@@ -65,3 +65,6 @@ def get_sessions_collection():
 
 def get_embedded_movies_collection():
     return sample_db["embedded_movies"]
+
+def get_auth_users_collection():
+    return db["auth_users"]

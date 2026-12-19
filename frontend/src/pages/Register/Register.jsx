@@ -12,6 +12,8 @@ import {
   CheckCircle,
   AlertCircle
 } from "lucide-react";
+
+import api from "../../api/axios";
 import "./Register.css";
 
 const Register = () => {
@@ -28,6 +30,7 @@ const Register = () => {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [loading, setLoading] = useState(false);
 
   const handleChange = (e) => {
     setForm({
@@ -36,8 +39,9 @@ const Register = () => {
     });
   };
 
-  const handleRegister = (e) => {
+  const handleRegister = async (e) => {
     e.preventDefault();
+
     setError("");
     setSuccess("");
 
@@ -51,7 +55,7 @@ const Register = () => {
       return;
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
       setError("Please enter a valid email address.");
       return;
     }
@@ -61,43 +65,69 @@ const Register = () => {
       return;
     }
 
+    if (form.password.length > 72) {
+      setError("Password cannot exceed 72 characters.");
+      return;
+    }
+
     if (form.password !== form.confirmPassword) {
       setError("Passwords do not match.");
       return;
     }
 
-   
-    const users = JSON.parse(
-      localStorage.getItem("voiceguard_demo_users") || "[]"
-    );
+    setLoading(true);
 
-    const alreadyExists = users.some(
-      (user) =>
-        user.email.toLowerCase() === form.email.trim().toLowerCase()
-    );
+    try {
+      const response = await api.post("/auth/register", {
+        name: form.name.trim(),
+        email: form.email.trim().toLowerCase(),
+        password: form.password
+      });
 
-    if (alreadyExists) {
-      setError("An account with this email already exists.");
-      return;
+      setSuccess(
+        response.data.message ||
+        "Account created successfully. Redirecting to login..."
+      );
+
+      setForm({
+        name: "",
+        email: "",
+        password: "",
+        confirmPassword: ""
+      });
+
+      setTimeout(() => {
+        navigate("/login");
+      }, 1200);
+
+    } catch (err) {
+      if (err.response) {
+        const status = err.response.status;
+        const detail = err.response.data?.detail;
+
+        if (status === 409) {
+          setError("An account with this email already exists.");
+        } else if (status === 422) {
+          setError(
+            Array.isArray(detail)
+              ? detail.map(item => item.msg).join(", ")
+              : detail || "Invalid registration details."
+          );
+        } else {
+          setError(
+            typeof detail === "string"
+              ? detail
+              : "Registration failed. Please try again."
+          );
+        }
+      } else {
+        setError(
+          "Cannot connect to VoiceGuard AI server. Please try again."
+        );
+      }
+    } finally {
+      setLoading(false);
     }
-
-    const newUser = {
-      name: form.name.trim(),
-      email: form.email.trim().toLowerCase(),
-      password: form.password,
-      role: "customer"
-    };
-
-    localStorage.setItem(
-      "voiceguard_demo_users",
-      JSON.stringify([...users, newUser])
-    );
-
-    setSuccess("Account created successfully. Redirecting to login...");
-
-    setTimeout(() => {
-      navigate("/login");
-    }, 1200);
   };
 
   return (
@@ -107,9 +137,10 @@ const Register = () => {
 
       <div className="vg-register-container">
         <div className="vg-register-brand">
-            <Link to="/" className="vg-auth-home-btn">
-  <span>←</span> Home
-</Link>
+          <Link to="/" className="vg-auth-home-btn">
+            <span>←</span> Home
+          </Link>
+
           <div className="vg-register-brand-icon">
             <ShieldCheck size={30} />
           </div>
@@ -121,7 +152,9 @@ const Register = () => {
         <div className="vg-register-card">
           <div className="vg-register-heading">
             <h2>Create Account</h2>
-            <p>Join VoiceGuard AI to protect your voice communications.</p>
+            <p>
+              Join VoiceGuard AI to protect your voice communications.
+            </p>
           </div>
 
           <form onSubmit={handleRegister}>
@@ -131,6 +164,7 @@ const Register = () => {
 
             <div className="vg-register-input">
               <User size={19} />
+
               <input
                 id="register-name"
                 name="name"
@@ -148,6 +182,7 @@ const Register = () => {
 
             <div className="vg-register-input">
               <Mail size={19} />
+
               <input
                 id="register-email"
                 name="email"
@@ -165,6 +200,7 @@ const Register = () => {
 
             <div className="vg-register-input">
               <Lock size={19} />
+
               <input
                 id="register-password"
                 name="password"
@@ -194,6 +230,7 @@ const Register = () => {
 
             <div className="vg-register-input">
               <Lock size={19} />
+
               <input
                 id="register-confirm-password"
                 name="confirmPassword"
@@ -239,9 +276,13 @@ const Register = () => {
               </div>
             )}
 
-            <button type="submit" className="vg-register-button">
-              Create Account
-              <ArrowRight size={19} />
+            <button
+              type="submit"
+              className="vg-register-button"
+              disabled={loading}
+            >
+              {loading ? "Creating Account..." : "Create Account"}
+              {!loading && <ArrowRight size={19} />}
             </button>
           </form>
 

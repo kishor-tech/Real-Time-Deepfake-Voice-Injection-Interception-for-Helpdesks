@@ -1,9 +1,13 @@
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import './AgentDashboard.css';
 import Navbar from '../../components/Navbar';
+import { logoutUser } from '../../utils/logout';
 
 export default function AgentDashboard() {
+  const navigate = useNavigate();
+
   const [callStatus, setCallStatus] = useState('safe');
   const [riskScore, setRiskScore] = useState(0.0);
   const [anomalies, setAnomalies] = useState([]);
@@ -23,7 +27,6 @@ export default function AgentDashboard() {
   const sourceRef = useRef(null);
   const gainRef = useRef(null);
 
-  // Convert browser microphone audio to the backend's 16 kHz PCM format.
   const resampleAudio = (input, inputRate, outputRate) => {
     if (inputRate === outputRate) return input;
 
@@ -45,55 +48,82 @@ export default function AgentDashboard() {
     return output;
   };
 
-  useEffect(() => {
-    const socket = new WebSocket(
-      'ws://127.0.0.1:8000/ws/audio-stream'
-    );
 
-    socketRef.current = socket;
+useEffect(() => {
+  let disposed = false;
 
-    socket.onopen = () => {
-      console.log('Connected to VoiceGuard WebSocket Stream');
-      setIsConnected(true);
-    };
+  const socket = new WebSocket(
+    'ws://127.0.0.1:8000/ws/audio-stream'
+  );
 
-    socket.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
+  socketRef.current = socket;
 
-        // Buffering and error messages may not contain a risk score.
-        if (typeof data.risk_score === 'number') {
-          setRiskScore(data.risk_score);
-          setCallStatus(data.is_deepfake ? 'threat' : 'safe');
-          setAnomalies(data.anomalies || []);
+  socket.onopen = () => {
+    if (disposed) {
+      socket.close();
+      return;
+    }
 
-          setAudioHeights(prev =>
-            prev.map(() => Math.floor(Math.random() * 85) + 15)
-          );
-        }
+    console.log('Connected to VoiceGuard WebSocket Stream');
+    setIsConnected(true);
+  };
 
-        if (data.error) {
-          console.error('VoiceGuard stream error:', data.error);
-        }
-      } catch (error) {
-        console.error('Invalid WebSocket response:', error);
+  socket.onmessage = (event) => {
+    if (disposed) return;
+
+    try {
+      const data = JSON.parse(event.data);
+
+      if (typeof data.risk_score === 'number') {
+        setRiskScore(data.risk_score);
+        setCallStatus(data.is_deepfake ? 'threat' : 'safe');
+        setAnomalies(data.anomalies || []);
+
+        setAudioHeights(prev =>
+          prev.map(() => Math.floor(Math.random() * 85) + 15)
+        );
       }
-    };
 
-    socket.onclose = () => {
+      if (data.error) {
+        console.error('VoiceGuard stream error:', data.error);
+      }
+    } catch (error) {
+      console.error('Invalid WebSocket response:', error);
+    }
+  };
+
+  socket.onclose = () => {
+    if (!disposed) {
       console.log('Stream disconnected');
       setIsConnected(false);
-    };
+    }
+  };
 
-    socket.onerror = (error) => {
+  socket.onerror = (error) => {
+    if (!disposed) {
       console.error('WebSocket error:', error);
-    };
+    }
+  };
 
-    return () => {
-      stopRecording();
+  return () => {
+    disposed = true;
+    stopRecording();
+
+    if (socketRef.current === socket) {
+      socketRef.current = null;
+    }
+
+    // If still connecting, close after the connection opens.
+    if (socket.readyState === WebSocket.CONNECTING) {
+      socket.addEventListener('open', () => socket.close(), {
+        once: true
+      });
+    } else if (socket.readyState === WebSocket.OPEN) {
       socket.close();
-    };
-  }, []);
+    }
+  };
+}, []);
+
 
   const startRecording = async () => {
     if (isRecording) return;
@@ -101,7 +131,9 @@ export default function AgentDashboard() {
     setRecordingError('');
 
     if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
-      setRecordingError('VoiceGuard server is not connected. Please check the backend.');
+      setRecordingError(
+        'VoiceGuard server is not connected. Please check the backend.'
+      );
       return;
     }
 
@@ -125,7 +157,6 @@ export default function AgentDashboard() {
       const source = audioContext.createMediaStreamSource(microphoneStream);
       sourceRef.current = source;
 
-      // ScriptProcessor sends microphone audio in small chunks.
       const processor = audioContext.createScriptProcessor(4096, 1, 1);
       processorRef.current = processor;
 
@@ -165,6 +196,7 @@ export default function AgentDashboard() {
 
       setIsRecording(true);
       console.log('Microphone recording started');
+
     } catch (error) {
       console.error('Microphone error:', error);
 
@@ -209,11 +241,59 @@ export default function AgentDashboard() {
     console.log('Microphone recording stopped');
   };
 
+  // Logout handler
+
+const handleLogout = () => {
+  stopRecording();
+
+  const socket = socketRef.current;
+
+  if (socket) {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.close();
+    } else if (socket.readyState === WebSocket.CONNECTING) {
+      socket.addEventListener('open', () => socket.close(), {
+        once: true
+      });
+    }
+
+    socketRef.current = null;
+  }
+
+  logoutUser(navigate);
+};
+
+
   return (
     <div className="dashboard-container">
+
       <Navbar isOnline={isConnected} />
 
+      {/* Logout button */}
+      <div style={{
+        display: 'flex',
+        justifyContent: 'flex-end',
+        padding: '12px 24px'
+      }}>
+        <button
+          type="button"
+          onClick={handleLogout}
+          style={{
+            background: '#dc2626',
+            color: '#ffffff',
+            border: 'none',
+            padding: '10px 20px',
+            borderRadius: '8px',
+            cursor: 'pointer',
+            fontWeight: '600'
+          }}
+        >
+          Logout
+        </button>
+      </div>
+
       <main className="dashboard-grid">
+
         <div>
           <div className="dashboard-card">
             <div className="call-header-flex">
@@ -267,7 +347,6 @@ export default function AgentDashboard() {
               </div>
             )}
 
-            {/* Added microphone recording controls */}
             <div style={{
               display: 'flex',
               gap: '12px',
@@ -326,22 +405,36 @@ export default function AgentDashboard() {
 
             <div className="metric-row">
               <span className="metric-name">Spectral Anomalies</span>
-              <span className={callStatus === 'threat' ? 'metric-status-threat' : 'metric-status-safe'}>
+              <span className={
+                callStatus === 'threat'
+                  ? 'metric-status-threat'
+                  : 'metric-status-safe'
+              }>
                 {callStatus === 'threat' ? 'Detected ⚠️' : 'Normal'}
               </span>
             </div>
 
             <div className="metric-row">
               <span className="metric-name">Software Injection</span>
-              <span className={callStatus === 'threat' ? 'metric-status-threat' : 'metric-status-safe'}>
+              <span className={
+                callStatus === 'threat'
+                  ? 'metric-status-threat'
+                  : 'metric-status-safe'
+              }>
                 {callStatus === 'threat' ? 'Positive ⚠️' : 'Not Measured'}
               </span>
             </div>
 
             <div className="metric-row">
               <span className="metric-name">Pitch Consistency</span>
-              <span className={callStatus === 'threat' ? 'metric-status-warning' : 'metric-status-safe'}>
-                {callStatus === 'threat' ? 'Potential Anomaly' : 'Not Measured'}
+              <span className={
+                callStatus === 'threat'
+                  ? 'metric-status-warning'
+                  : 'metric-status-safe'
+              }>
+                {callStatus === 'threat'
+                  ? 'Potential Anomaly'
+                  : 'Not Measured'}
               </span>
             </div>
           </div>
@@ -368,6 +461,7 @@ export default function AgentDashboard() {
             </button>
           </div>
         </div>
+
       </main>
     </div>
   );
