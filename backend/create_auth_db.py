@@ -23,7 +23,7 @@ pwd_context = CryptContext(
 
 
 AGENT_NAME = "Agent1"
-AGENT_EMAIL = "agent@gmail.com"
+AGENT_EMAIL = "agent1@gmail.com"
 AGENT_PASSWORD = os.getenv("INITIAL_AGENT_PASSWORD")
 
 

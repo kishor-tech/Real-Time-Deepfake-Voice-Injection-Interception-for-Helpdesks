@@ -31,7 +31,7 @@ export default function AppRoutes() {
       <Route element={<ProtectedRoute allowedRoles={["agent"]} />}>
         <Route path="/agentdashboard" element={<AgentDashboard />} />
         <Route path="/calllogs" element={<CallLogs />} />
-        <Route path="/manual-testing" element={<ManualTestingPage />} />
+        <Route path="/manual-test" element={<ManualTestingPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
     </Routes>

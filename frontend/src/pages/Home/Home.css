@@ -1120,3 +1120,106 @@
     font-size: 12px;
   }
 }
+
+/* Workspace section – two balanced cards */
+#access .feature-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 384px));
+  justify-content: start;
+  gap: 50px;
+  max-width: 100%;
+}
+#access .feature-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 384px));
+  justify-content: center;
+  gap: 28px;
+  max-width: 100%;
+}
+
+/* Center workspace heading and eyebrow */
+#access .section-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  width: 100%;
+}
+
+#access .section-header > * {
+  text-align: center;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+#access .section-header h2 {
+  text-align: center;
+}
+
+#access .access-card {
+  width: 100%;
+  min-height: 340px;
+  box-sizing: border-box;
+}
+
+/* Mobile responsive */
+@media (max-width: 768px) {
+  #access .feature-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  #access .access-card {
+    min-height: auto;
+  }
+}
+/* =====================================
+   WORKSPACE SECTION
+===================================== */
+
+/* Center GET STARTED and Choose your workspace */
+#access .section-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  width: 100%;
+}
+
+#access .section-heading > * {
+  max-width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
+}
+
+/* Center both workspace cards */
+#access .feature-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 384px));
+  justify-content: center;
+  gap: 38px;
+  max-width: 100%;
+}
+
+/* Workspace card styling */
+#access .access-card {
+  width: 100%;
+  min-height: 340px;
+  box-sizing: border-box;
+}
+
+/* Mobile responsive */
+@media (max-width: 768px) {
+  #access .feature-grid {
+    grid-template-columns: minmax(0, 384px);
+    justify-content: center;
+    gap: 16px;
+  }
+
+  #access .access-card {
+    min-height: auto;
+  }
+}
