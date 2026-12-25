@@ -10,16 +10,15 @@ export default function Navbar({ isOnline = true, userRole = 'agent' }) {
   const closeMenu = () => setMenuOpen(false);
 
   const customerLinks = [
-    { name: 'Home', path: '/' },
-    { name: 'Make a Call', path: '/make-call' },
-    { name: 'Call Logs', path: '/calllogs' }
+    { name: 'Customer Dashboard', path: '/customer-home' },
+    { name: 'Make a Call', path: '/customer-make-call' },
+    { name: 'Call Logs', path: '/customer-call-logs' }
   ];
 
   const agentLinks = [
-    { name: 'Home', path: '/' },
     { name: 'Live Dashboard', path: '/agentdashboard' },
     { name: 'Manual Test', path: '/manual-test' },
-    { name: 'Call Logs', path: '/calllogs' },
+    { name: 'Call Logs', path: '/agent-call-logs' },
     { name: 'Settings', path: '/settings' }
   ];
 

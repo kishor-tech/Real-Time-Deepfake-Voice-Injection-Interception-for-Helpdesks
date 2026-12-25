@@ -13,10 +13,12 @@ import {
 } from "lucide-react";
 
 import api from "../../api/axios";
+import { useAuth } from "../../auth/AuthContext.jsx";
 import "./Login.css";
 
 const Login = () => {
   const navigate = useNavigate();
+  const { login } = useAuth();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -49,17 +51,7 @@ const Login = () => {
 
       const { access_token, user } = response.data;
 
-      // Clear previous session
-      localStorage.removeItem("voiceguard_access_token");
-      sessionStorage.removeItem("voiceguard_access_token");
-      localStorage.removeItem("voiceguard_user");
-      sessionStorage.removeItem("voiceguard_user");
-
-      // Store token based on Remember Me
-      const storage = rememberMe ? localStorage : sessionStorage;
-
-      storage.setItem("voiceguard_access_token", access_token);
-      storage.setItem("voiceguard_user", JSON.stringify(user));
+      login(access_token, user, rememberMe);
 
       // Role-based navigation
       if (user.role === "agent") {

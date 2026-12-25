@@ -1,468 +1,310 @@
+import React, { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { PhoneIncoming, PhoneOff, Check, X, Mic, MicOff, Wifi } from "lucide-react";
+import Navbar from "../../components/Navbar";
+import api from "../../api/axios";
+import { logoutUser } from "../../utils/logout";
+import { useAuth } from "../../auth/AuthContext.jsx";
+import RealtimeWaveform from "../../components/RealtimeWaveform.jsx";
+import "./AgentDashboard.css";
 
-import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
-import './AgentDashboard.css';
-import Navbar from '../../components/Navbar';
-import { logoutUser } from '../../utils/logout';
+function getStoredUser() {
+  const raw = localStorage.getItem("voiceguard_user") || sessionStorage.getItem("voiceguard_user");
+  try { return raw ? JSON.parse(raw) : null; } catch { return null; }
+}
+
+function getToken() {
+  return localStorage.getItem("voiceguard_access_token") || sessionStorage.getItem("voiceguard_access_token");
+}
 
 export default function AgentDashboard() {
   const navigate = useNavigate();
-
-  const [callStatus, setCallStatus] = useState('safe');
-  const [riskScore, setRiskScore] = useState(0.0);
+  const { logout } = useAuth();
+  const user = getStoredUser();
+  const [incoming, setIncoming] = useState(null);
+  const [activeCall, setActiveCall] = useState(null);
+  const [callStatus, setCallStatus] = useState("idle");
+  const [connectionStatus, setConnectionStatus] = useState("Disconnected");
+  const [muted, setMuted] = useState(false);
+  const [duration, setDuration] = useState(0);
+  const [error, setError] = useState("");
+  const [riskScore, setRiskScore] = useState(0);
+  const [detectionStatus, setDetectionStatus] = useState("PENDING");
   const [anomalies, setAnomalies] = useState([]);
-  const [isConnected, setIsConnected] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingError, setRecordingError] = useState('');
+  const [lastAnalysis, setLastAnalysis] = useState("-");
+  const [activityLevel, setActivityLevel] = useState(0);
+  const [remoteStream, setRemoteStream] = useState(null);
+  const [devices, setDevices] = useState([]);
 
-  const [audioHeights, setAudioHeights] = useState([
-    40, 65, 30, 85, 95, 45, 20, 60, 75, 90, 100, 80,
-    50, 30, 70, 85, 40, 90, 60, 30, 75, 40, 20, 55
-  ]);
-
-  const socketRef = useRef(null);
+  const lobbyRef = useRef(null);
+  const peerRef = useRef(null);
   const streamRef = useRef(null);
-  const audioContextRef = useRef(null);
-  const processorRef = useRef(null);
-  const sourceRef = useRef(null);
-  const gainRef = useRef(null);
+  const remoteAudioRef = useRef(null);
+  const callIdRef = useRef(null);
+  const analyserContextRef = useRef(null);
+  const analyserRef = useRef(null);
+  const analyserFrameRef = useRef(null);
+  const heartbeatRef = useRef(null);
 
-  const resampleAudio = (input, inputRate, outputRate) => {
-    if (inputRate === outputRate) return input;
-
-    const ratio = inputRate / outputRate;
-    const outputLength = Math.floor(input.length / ratio);
-    const output = new Float32Array(outputLength);
-
-    for (let i = 0; i < outputLength; i++) {
-      const position = i * ratio;
-      const index = Math.floor(position);
-      const fraction = position - index;
-
-      const first = input[index] || 0;
-      const second = input[index + 1] || first;
-
-      output[i] = first + (second - first) * fraction;
+  const cleanupCall = () => {
+    if (analyserFrameRef.current) cancelAnimationFrame(analyserFrameRef.current);
+    analyserFrameRef.current = null;
+    analyserRef.current = null;
+    if (analyserContextRef.current) {
+      analyserContextRef.current.close().catch(() => {});
+      analyserContextRef.current = null;
     }
-
-    return output;
-  };
-
-
-useEffect(() => {
-  let disposed = false;
-
-  const socket = new WebSocket(
-    'ws://127.0.0.1:8000/ws/audio-stream'
-  );
-
-  socketRef.current = socket;
-
-  socket.onopen = () => {
-    if (disposed) {
-      socket.close();
-      return;
+    setActivityLevel(0);
+    setRemoteStream(null);
+    if (peerRef.current) {
+      peerRef.current.close();
+      peerRef.current = null;
     }
-
-    console.log('Connected to VoiceGuard WebSocket Stream');
-    setIsConnected(true);
-  };
-
-  socket.onmessage = (event) => {
-    if (disposed) return;
-
-    try {
-      const data = JSON.parse(event.data);
-
-      if (typeof data.risk_score === 'number') {
-        setRiskScore(data.risk_score);
-        setCallStatus(data.is_deepfake ? 'threat' : 'safe');
-        setAnomalies(data.anomalies || []);
-
-        setAudioHeights(prev =>
-          prev.map(() => Math.floor(Math.random() * 85) + 15)
-        );
-      }
-
-      if (data.error) {
-        console.error('VoiceGuard stream error:', data.error);
-      }
-    } catch (error) {
-      console.error('Invalid WebSocket response:', error);
-    }
-  };
-
-  socket.onclose = () => {
-    if (!disposed) {
-      console.log('Stream disconnected');
-      setIsConnected(false);
-    }
-  };
-
-  socket.onerror = (error) => {
-    if (!disposed) {
-      console.error('WebSocket error:', error);
-    }
-  };
-
-  return () => {
-    disposed = true;
-    stopRecording();
-
-    if (socketRef.current === socket) {
-      socketRef.current = null;
-    }
-
-    // If still connecting, close after the connection opens.
-    if (socket.readyState === WebSocket.CONNECTING) {
-      socket.addEventListener('open', () => socket.close(), {
-        once: true
-      });
-    } else if (socket.readyState === WebSocket.OPEN) {
-      socket.close();
-    }
-  };
-}, []);
-
-
-  const startRecording = async () => {
-    if (isRecording) return;
-
-    setRecordingError('');
-
-    if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
-      setRecordingError(
-        'VoiceGuard server is not connected. Please check the backend.'
-      );
-      return;
-    }
-
-    try {
-      const microphoneStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-
-      streamRef.current = microphoneStream;
-
-      const audioContext = new AudioContext();
-      audioContextRef.current = audioContext;
-
-      await audioContext.resume();
-
-      const source = audioContext.createMediaStreamSource(microphoneStream);
-      sourceRef.current = source;
-
-      const processor = audioContext.createScriptProcessor(4096, 1, 1);
-      processorRef.current = processor;
-
-      const gain = audioContext.createGain();
-      gain.gain.value = 0;
-      gainRef.current = gain;
-
-      processor.onaudioprocess = (event) => {
-        const socket = socketRef.current;
-
-        if (!socket || socket.readyState !== WebSocket.OPEN) return;
-
-        const input = event.inputBuffer.getChannelData(0);
-
-        const resampled = resampleAudio(
-          input,
-          audioContext.sampleRate,
-          16000
-        );
-
-        const pcm16 = new Int16Array(resampled.length);
-
-        for (let i = 0; i < resampled.length; i++) {
-          const sample = Math.max(-1, Math.min(1, resampled[i]));
-
-          pcm16[i] = sample < 0
-            ? sample * 32768
-            : sample * 32767;
-        }
-
-        socket.send(pcm16.buffer);
-      };
-
-      source.connect(processor);
-      processor.connect(gain);
-      gain.connect(audioContext.destination);
-
-      setIsRecording(true);
-      console.log('Microphone recording started');
-
-    } catch (error) {
-      console.error('Microphone error:', error);
-
-      setRecordingError(
-        error.name === 'NotAllowedError'
-          ? 'Microphone permission denied. Please allow microphone access.'
-          : error.message || 'Unable to start microphone recording.'
-      );
-
-      stopRecording();
-    }
-  };
-
-  const stopRecording = () => {
-    if (processorRef.current) {
-      processorRef.current.onaudioprocess = null;
-      processorRef.current.disconnect();
-      processorRef.current = null;
-    }
-
-    if (sourceRef.current) {
-      sourceRef.current.disconnect();
-      sourceRef.current = null;
-    }
-
-    if (gainRef.current) {
-      gainRef.current.disconnect();
-      gainRef.current = null;
-    }
-
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
-
-    if (audioContextRef.current) {
-      audioContextRef.current.close().catch(console.error);
-      audioContextRef.current = null;
-    }
-
-    setIsRecording(false);
-    console.log('Microphone recording stopped');
   };
 
-  // Logout handler
+  useEffect(() => {
+    const token = getToken();
+    const socket = new WebSocket(`ws://127.0.0.1:8000/ws/calls?token=${encodeURIComponent(token)}`);
+    lobbyRef.current = socket;
+    socket.onopen = () => setConnectionStatus("Lobby connected");
+    heartbeatRef.current = setInterval(() => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "ping" }));
+    }, 15000);
+    socket.onclose = () => setConnectionStatus("Disconnected");
+    socket.onerror = () => setConnectionStatus("Connection error");
+    socket.onmessage = async (event) => {
+      const message = JSON.parse(event.data);
+      if (message.type === "incoming_call") setIncoming(message.call);
+      if (message.type === "call_accepted") setActiveCall(message.call);
+      if (message.type === "call_ended") {
+        setCallStatus("ended");
+        setConnectionStatus("Call ended");
+        setIncoming(null);
+        cleanupCall();
+      }
+      if (message.type === "detection_update") {
+        setRiskScore(message.result.risk_score);
+        setDetectionStatus(message.result.status);
+        setAnomalies(message.result.anomalies || []);
+        setLastAnalysis(new Date(message.result.timestamp).toLocaleTimeString());
+      }
+      if (message.type === "offer" && peerRef.current) {
+        try {
+          await peerRef.current.setRemoteDescription(new RTCSessionDescription(message.payload));
+          const answer = await peerRef.current.createAnswer();
+          await peerRef.current.setLocalDescription(answer);
+          socket.send(JSON.stringify({ type: "answer", call_id: message.call_id, payload: answer }));
+        } catch (err) {
+          setError("Could not answer the WebRTC call.");
+        }
+      }
+      if (message.type === "ice-candidate" && peerRef.current) {
+        try { await peerRef.current.addIceCandidate(new RTCIceCandidate(message.payload)); } catch {}
+      }
+    };
+    return () => {
+      if (heartbeatRef.current) clearInterval(heartbeatRef.current);
+      if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close();
+      cleanupCall();
+    };
+  }, []);
 
-const handleLogout = () => {
-  stopRecording();
+  useEffect(() => {
+    navigator.mediaDevices?.enumerateDevices?.()
+      .then((items) => setDevices(items.filter((item) => item.kind === "audioinput")))
+      .catch(() => setDevices([]));
+  }, []);
 
-  const socket = socketRef.current;
+  useEffect(() => {
+    if (callStatus !== "active") return;
+    const timer = setInterval(() => setDuration((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, [callStatus]);
 
-  if (socket) {
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.close();
-    } else if (socket.readyState === WebSocket.CONNECTING) {
-      socket.addEventListener('open', () => socket.close(), {
-        once: true
-      });
+  const startRemoteAnalyser = async (stream) => {
+    if (analyserRef.current) return;
+    try {
+      const context = new AudioContext();
+      analyserContextRef.current = context;
+      await context.resume();
+      const source = context.createMediaStreamSource(stream);
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.75;
+      source.connect(analyser);
+      analyserRef.current = analyser;
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const update = () => {
+        if (!analyserRef.current) return;
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += data[i];
+        const average = sum / data.length / 255;
+        setActivityLevel(Math.min(1, average * 2.8));
+        analyserFrameRef.current = requestAnimationFrame(update);
+      };
+      update();
+    } catch {
+      setActivityLevel(0);
     }
+  };
 
-    socketRef.current = null;
-  }
+  const createPeer = (stream, callId) => {
+    const pc = new RTCPeerConnection({
+      iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+    });
+    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    pc.onicecandidate = (event) => {
+      if (event.candidate && lobbyRef.current?.readyState === WebSocket.OPEN) {
+        lobbyRef.current.send(JSON.stringify({ type: "ice-candidate", call_id: callId, payload: event.candidate }));
+      }
+    };
+    pc.onconnectionstatechange = () => {
+      setConnectionStatus(pc.connectionState);
+      if (pc.connectionState === "connected") setCallStatus("active");
+    };
+    pc.ontrack = (event) => {
+      if (remoteAudioRef.current) {
+        remoteAudioRef.current.srcObject = event.streams[0];
+        remoteAudioRef.current.play().catch(() => {});
+        setRemoteStream(event.streams[0]);
+        startRemoteAnalyser(event.streams[0]);
+      }
+    };
+    peerRef.current = pc;
+  };
 
-  logoutUser(navigate);
-};
+  const acceptCall = async (call) => {
+    setError("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      streamRef.current = stream;
+      setMuted(false);
+      const response = await api.post("/calls/accept", { call_id: call.call_id });
+      const accepted = response.data.call;
+      callIdRef.current = accepted.call_id;
+      setIncoming(null);
+      setActiveCall(accepted);
+      setCallStatus("connecting");
+      setDuration(0);
+      createPeer(stream, accepted.call_id);
+    } catch (err) {
+      setError(err.response?.data?.detail || err.message || "Unable to accept the call.");
+    }
+  };
 
+  const rejectCall = async (call) => {
+    try { await api.post("/calls/reject", { call_id: call.call_id }); } catch {}
+    setIncoming(null);
+  };
+
+  const endCall = async () => {
+    if (activeCall?.call_id) {
+      try { await api.post("/calls/end", { call_id: activeCall.call_id }); } catch {}
+    }
+    setCallStatus("ended");
+    setConnectionStatus("Call ended");
+    cleanupCall();
+  };
+
+  const toggleMute = () => {
+    if (!streamRef.current) return;
+    const nextMuted = !muted;
+    streamRef.current.getAudioTracks().forEach((track) => { track.enabled = !nextMuted; });
+    setMuted(nextMuted);
+  };
+
+  const handleLogout = () => {
+    cleanupCall();
+    if (lobbyRef.current?.readyState === WebSocket.OPEN) lobbyRef.current.close();
+    logout();
+    logoutUser(navigate);
+  };
+
+  const riskClass = riskScore >= 70 ? "threat" : riskScore >= 40 ? "warning" : "safe";
 
   return (
     <div className="dashboard-container">
+      <Navbar isOnline={connectionStatus !== "Disconnected"} />
+      <div className="agent-top-actions"><span>Agent: {user?.name || "Agent"}</span><button type="button" onClick={handleLogout}>Logout</button></div>
 
-      <Navbar isOnline={isConnected} />
+      {incoming && (
+        <div className="incoming-call-modal">
+          <div className="incoming-call-card">
+            <PhoneIncoming size={28} />
+            <div><p>Incoming customer call</p><h2>{incoming.customer_name || "Customer"}</h2><span>{incoming.call_id}</span></div>
+            <button className="incoming-accept" onClick={() => acceptCall(incoming)}><Check size={18} />Accept</button>
+            <button className="incoming-reject" onClick={() => rejectCall(incoming)}><X size={18} />Reject</button>
+          </div>
+        </div>
+      )}
 
-      {/* Logout button */}
-      <div style={{
-        display: 'flex',
-        justifyContent: 'flex-end',
-        padding: '12px 24px'
-      }}>
-        <button
-          type="button"
-          onClick={handleLogout}
-          style={{
-            background: '#dc2626',
-            color: '#ffffff',
-            border: 'none',
-            padding: '10px 20px',
-            borderRadius: '8px',
-            cursor: 'pointer',
-            fontWeight: '600'
-          }}
-        >
-          Logout
-        </button>
-      </div>
+      {error && <div className="agent-error">{error}</div>}
 
       <main className="dashboard-grid">
-
         <div>
+          <div className="dashboard-card voice-sphere-card">
+            <p className="card-title-sm">Real-Time Audio Waveform</p>
+            <RealtimeWaveform
+              remoteStream={remoteStream}
+              activeCall={callStatus === "active"}
+              devices={devices}
+              onMicrophoneStateChange={() => {}}
+            />
+          </div>
           <div className="dashboard-card">
             <div className="call-header-flex">
-              <div>
-                <p className="card-title-sm">Active Caller Session</p>
-                <h2 className="phone-number">+1 (555) 019-2834</h2>
-              </div>
-              <span className="voip-tag">SIP / VoIP Inbound</span>
+              <div><p className="card-title-sm">Active Customer Session</p><h2 className="phone-number">{activeCall?.customer_name || "No active call"}</h2></div>
+              <span className="voip-tag">{callStatus === "active" ? "LIVE CALL" : callStatus === "connecting" ? "CONNECTING" : "WAITING"}</span>
             </div>
-
             <div className="call-meta-grid">
-              <div>
-                <p className="meta-label">Call Duration</p>
-                <p className="meta-value">00:02:14</p>
-              </div>
-              <div>
-                <p className="meta-label">Target Desk</p>
-                <p className="meta-value">Support Desk #04</p>
-              </div>
-              <div>
-                <p className="meta-label">Audio Stream</p>
-                <p className="meta-value">16 kHz PCM Mono</p>
-              </div>
+              <div><p className="meta-label">Call Duration</p><p className="meta-value">{formatAgentDuration(duration)}</p></div>
+              <div><p className="meta-label">Call ID</p><p className="meta-value">{activeCall?.call_id || "-"}</p></div>
+              <div><p className="meta-label">Connection</p><p className="meta-value"><Wifi size={14} /> {connectionStatus}</p></div>
             </div>
           </div>
 
-          <div className="dashboard-card">
-            <p className="card-title-sm">Real-Time Audio Stream Analysis</p>
-
-            <div className="waveform-container">
-              {audioHeights.map((height, i) => (
-                <div
-                  key={i}
-                  className={`waveform-bar ${
-                    i > 14 && callStatus === 'threat' ? 'threat' : ''
-                  }`}
-                  style={{ height: `${height}%` }}
-                />
-              ))}
-            </div>
-
-            {callStatus === 'threat' && (
-              <div className="alert-banner">
-                <span>⚠️</span>
-                <span>
-                  <strong>Anomaly Flagged:</strong>{' '}
-                  {anomalies.length > 0
-                    ? anomalies.join(' • ')
-                    : 'Synthetic vocal artifact detected.'}
-                </span>
+          {activeCall && (
+            <div className="dashboard-card">
+              <p className="card-title-sm">Live Customer Voice</p>
+              <div className="agent-call-actions">
+                <button className="btn-action btn-escalate" onClick={toggleMute}>{muted ? <Mic size={18} /> : <MicOff size={18} />}{muted ? "Unmute Microphone" : "Mute Microphone"}</button>
+                <button className="btn-action btn-terminate" onClick={endCall}><PhoneOff size={18} />End Call</button>
               </div>
-            )}
-
-            <div style={{
-              display: 'flex',
-              gap: '12px',
-              marginTop: '20px',
-              flexWrap: 'wrap'
-            }}>
-              <button
-                className="btn-action btn-escalate"
-                onClick={startRecording}
-                disabled={!isConnected || isRecording}
-                type="button"
-              >
-                {isRecording ? 'Recording...' : '🎙️ Start Recording'}
-              </button>
-
-              <button
-                className="btn-action btn-terminate"
-                onClick={stopRecording}
-                disabled={!isRecording}
-                type="button"
-              >
-                ⏹ Stop Recording
-              </button>
             </div>
-
-            <p style={{ marginTop: '10px' }}>
-              Microphone Status:{' '}
-              <strong>
-                {isRecording
-                  ? 'Recording and streaming'
-                  : 'Microphone inactive'}
-              </strong>
-            </p>
-
-            {recordingError && (
-              <div className="alert-banner">
-                <span>⚠️</span>
-                <span>{recordingError}</span>
-              </div>
-            )}
-          </div>
+          )}
         </div>
 
         <div>
           <div className="dashboard-card">
             <p className="card-title-sm">Deepfake Risk Assessment</p>
-
-            <div className={`score-box ${callStatus}`}>
+            <div className={`score-box ${riskClass}`}>
               <span className="score-number">{riskScore}%</span>
-              <span className="score-label">
-                {callStatus === 'threat'
-                  ? 'High Risk - Deepfake Voice'
-                  : 'Low Risk - Not Flagged'}
-              </span>
+              <span className="score-label">{detectionStatus === "DEEPFAKE_BLOCKED" ? "High Risk - Deepfake Voice" : detectionStatus === "PENDING" ? "Awaiting analysis" : "Low / Medium Risk"}</span>
             </div>
-
-            <div className="metric-row">
-              <span className="metric-name">Spectral Anomalies</span>
-              <span className={
-                callStatus === 'threat'
-                  ? 'metric-status-threat'
-                  : 'metric-status-safe'
-              }>
-                {callStatus === 'threat' ? 'Detected ⚠️' : 'Normal'}
-              </span>
-            </div>
-
-            <div className="metric-row">
-              <span className="metric-name">Software Injection</span>
-              <span className={
-                callStatus === 'threat'
-                  ? 'metric-status-threat'
-                  : 'metric-status-safe'
-              }>
-                {callStatus === 'threat' ? 'Positive ⚠️' : 'Not Measured'}
-              </span>
-            </div>
-
-            <div className="metric-row">
-              <span className="metric-name">Pitch Consistency</span>
-              <span className={
-                callStatus === 'threat'
-                  ? 'metric-status-warning'
-                  : 'metric-status-safe'
-              }>
-                {callStatus === 'threat'
-                  ? 'Potential Anomaly'
-                  : 'Not Measured'}
-              </span>
-            </div>
-          </div>
-
-          <div className="dashboard-card">
-            <p className="card-title-sm">Immediate Actions</p>
-
-            <button
-              className="btn-action btn-terminate"
-              onClick={() => setCallStatus('terminated')}
-            >
-              Terminate Call Immediately
-            </button>
-
-            <button className="btn-action btn-escalate">
-              Escalate to Security
-            </button>
-
-            <button
-              className="btn-action btn-override"
-              onClick={() => setCallStatus('safe')}
-            >
-              Override: Mark as Safe
-            </button>
+            <div className="metric-row"><span className="metric-name">Detection Status</span><span className={`metric-status-${riskClass}`}>{detectionStatus}</span></div>
+            <div className="metric-row"><span className="metric-name">Last Analysis</span><span>{lastAnalysis}</span></div>
+            {anomalies.length > 0 && <div className="alert-banner"><span>⚠️</span><span>{anomalies.join(" • ")}</span></div>}
           </div>
         </div>
-
       </main>
+      <audio ref={remoteAudioRef} autoPlay />
     </div>
   );
+}
+
+function formatAgentDuration(seconds) {
+  const value = Math.max(0, Number(seconds) || 0);
+  const hours = Math.floor(value / 3600);
+  const minutes = Math.floor((value % 3600) / 60);
+  const secs = value % 60;
+  return hours
+    ? `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`
+    : `${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }

@@ -1,0 +1,136 @@
+.agent-calllogs { min-height: 100vh; background: #0b1120; color: #e5e7eb; }
+.agent-calllogs main { max-width: 1380px; margin: 0 auto; padding: 24px 28px 60px; }
+.agent-calllogs-heading { display:flex; align-items:center; justify-content:space-between; }
+.agent-calllogs-heading p { color:#93c5fd; margin:0 0 5px; font-size:12px; font-weight:700; }
+.agent-calllogs-heading h1 { margin:0; }
+.agent-calllogs-heading button,.agent-calllogs-state button { display:flex; align-items:center; gap:7px; border:0; border-radius:8px; background:#2563eb; color:white; padding:10px 14px; cursor:pointer; }
+.agent-calllogs-metrics { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin:20px 0; }
+.agent-calllogs-metrics div { background:#151f32; border:1px solid #26364d; border-radius:10px; padding:16px; display:flex; flex-direction:column; }
+.agent-calllogs-metrics span { color:#94a3b8; font-size:12px; }
+.agent-calllogs-metrics strong { font-size:26px; margin-top:8px; }
+.agent-calllogs-toolbar { display:flex; justify-content:space-between; gap:12px; margin-bottom:14px; }
+.agent-calllogs-toolbar label { display:flex; align-items:center; gap:8px; min-width:280px; background:#151f32; border:1px solid #26364d; border-radius:8px; padding:0 10px; }
+.agent-calllogs-toolbar input { width:100%; height:40px; border:0; outline:0; background:transparent; color:white; }
+.agent-calllogs-toolbar select { background:#151f32; color:white; border:1px solid #26364d; border-radius:8px; padding:0 10px; }
+.agent-calllogs-table { overflow-x:auto; background:#151f32; border:1px solid #26364d; border-radius:10px; }
+.agent-calllogs-table table { width:100%; border-collapse:collapse; min-width:900px; }
+.agent-calllogs-table th,.agent-calllogs-table td { text-align:left; padding:13px 12px; border-bottom:1px solid #263244; }
+.agent-calllogs-table th { color:#94a3b8; font-size:12px; }
+.agent-calllogs-state { padding:28px; text-align:center; background:#151f32; border-radius:10px; }
+.agent-calllogs-state.error { color:#fca5a5; display:flex; justify-content:center; align-items:center; gap:14px; }
+.agent-calllogs-back { display:inline-block; color:#60a5fa; margin-top:16px; }
+@media (max-width:768px) {
+  .agent-calllogs main{padding:18px 14px 50px;}
+  .agent-calllogs-metrics{grid-template-columns:repeat(2,1fr);}
+  .agent-calllogs-toolbar{flex-direction:column;}
+  .agent-calllogs-toolbar label{min-width:0; width:100%; box-sizing:border-box;}
+  .agent-calllogs-toolbar select{height:42px;}
+}
+
+.agent-calllogs-cards {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .agent-calllogs-table {
+    display: none;
+  }
+  .agent-calllogs-cards {
+    display: grid;
+    gap: 10px;
+  }
+  .agent-calllogs-cards article {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 14px;
+    border: 1px solid #26364d;
+    border-radius: 10px;
+    background: #151f32;
+  }
+  .agent-calllogs-cards article div {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+  .agent-calllogs-cards span {
+    color: #94a3b8;
+    font-size: 11px;
+  }
+  .agent-calllogs-cards strong {
+    color: #e5e7eb;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+}
+
+.agent-overall-pdf,
+.agent-pagination {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.agent-overall-pdf button,
+.agent-pagination button,
+.individual-pdf-button {
+  border: 1px solid #3154a5;
+  border-radius: 8px;
+  background: #1e40af;
+  color: #fff;
+  padding: 9px 12px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.agent-pagination button:disabled,
+.individual-pdf-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.agent-pagination span,
+.agent-overall-pdf span {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.agent-export-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.agent-export-actions select {
+  height: 38px;
+  border: 1px solid #26364d;
+  border-radius: 8px;
+  background: #151f32;
+  color: #e5e7eb;
+  padding: 0 8px;
+}
+
+.agent-export-status {
+  color: #93c5fd;
+  margin: 10px 0 0;
+}
+
+@media (max-width: 768px) {
+  .agent-calllogs-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .agent-export-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .agent-export-actions select,
+  .agent-export-actions button {
+    flex: 1;
+  }
+}

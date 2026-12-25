@@ -17,6 +17,7 @@ import {
 
 import Navbar from '../../components/Navbar';
 import { logoutUser } from '../../utils/logout';
+import api from '../../api/axios';
 
 export default function CallLogs() {
   const navigate = useNavigate();
@@ -37,19 +38,14 @@ export default function CallLogs() {
   };
 
   useEffect(() => {
-    fetch("http://127.0.0.1:8000/api/call-logs/metrics")
-      .then(res => res.json())
-      .then(data => setMetrics(data))
+    api.get("/call-logs/metrics")
+      .then(res => setMetrics(res.data))
       .catch(err => console.error("Metrics fetch error:", err));
 
-    const query = new URLSearchParams({
-      search: searchTerm,
-      status: filterStatus
-    }).toString();
-
-    fetch(`http://127.0.0.1:8000/api/call-logs?${query}`)
-      .then(res => res.json())
-      .then(data => setLogs(data))
+    api.get("/call-logs", {
+      params: { search: searchTerm, status: filterStatus }
+    })
+      .then(res => setLogs(res.data))
       .catch(err => console.error("Call logs fetch error:", err));
 
   }, [searchTerm, filterStatus]);

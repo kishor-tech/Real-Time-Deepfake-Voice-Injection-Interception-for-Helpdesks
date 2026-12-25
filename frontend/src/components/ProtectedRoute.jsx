@@ -1,39 +1,16 @@
 
-import React, { useEffect } from "react";
+import React from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { useAuth } from "../auth/AuthContext.jsx";
 
 export default function ProtectedRoute({ allowedRoles = [] }) {
   const location = useLocation();
 
-  const token =
-    localStorage.getItem("voiceguard_access_token") ||
-    sessionStorage.getItem("voiceguard_access_token");
-
-  const storedUser =
-    localStorage.getItem("voiceguard_user") ||
-    sessionStorage.getItem("voiceguard_user");
-
-  console.log("---- ROUTE PROTECTION ----");
-  console.log("Path:", location.pathname);
-  console.log("Token exists:", Boolean(token));
-  console.log("User exists:", Boolean(storedUser));
-
-  let user = null;
-
-  try {
-    user = storedUser ? JSON.parse(storedUser) : null;
-  } catch {
-    localStorage.removeItem("voiceguard_access_token");
-    localStorage.removeItem("voiceguard_user");
-    sessionStorage.removeItem("voiceguard_access_token");
-    sessionStorage.removeItem("voiceguard_user");
+  const { user, loading } = useAuth();
+  if (loading) {
+    return <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "#cbd5e1" }}>Verifying session...</div>;
   }
-
-  useEffect(() => {
-    console.log("ProtectedRoute mounted:", location.pathname);
-  }, [location.pathname]);
-
-  if (!token || !user) {
+  if (!user) {
     return <Navigate to="/login" replace />;
   }
 
