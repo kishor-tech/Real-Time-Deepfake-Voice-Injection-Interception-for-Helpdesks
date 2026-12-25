@@ -5,10 +5,12 @@ from app.api import (
     call_logs,
     audio_upload,
     settings,
-    auth
+    auth,
+    calls
 )
 
 from app.websocket import stream
+from app.websocket import signaling
 
 app = FastAPI(
     title="VoiceGuard AI - Backend API",
@@ -35,6 +37,8 @@ app.include_router(call_logs.router)
 app.include_router(audio_upload.router)
 app.include_router(settings.router)
 app.include_router(stream.router)
+app.include_router(calls.router)
+app.include_router(signaling.router)
 
 
 @app.get("/")
